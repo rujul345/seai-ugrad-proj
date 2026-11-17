@@ -1,30 +1,12 @@
 import pandas as pd
-
-# Calculate a score for each car
-def rank_cars(auto):
-
-    # Normalize weight so lighter cars get higher scores
-    weight = 1 - (auto["Lbs-"] - auto["Lbs-"].min()) / (auto["Lbs-"].max() - auto["Lbs-"].min())
-
-    # Normalize acceleration so higher values get higher scores
-    acc = (auto["Acc+"] - auto["Acc+"].min()) / (auto["Acc+"].max() - auto["Acc+"].min())
-
-    # Normalize MPG so higher MPG gets a higher score
-    mpg = (auto["Mpg+"] - auto["Mpg+"].min()) / (auto["Mpg+"].max() - auto["Mpg+"].min())
-
-    # Average the three values to calculate the score
-    auto["score"] = (weight + acc + mpg) / 3
-
-    return auto
-
+from core import score_cars
 
 if __name__ == "__main__":
-
-    # Read in the car dataset
+    # Read the cars dataset
     auto = pd.read_csv("data/auto93.csv")
 
-    # Calculate the scores using our function
-    auto = rank_cars(auto)
+    # Calculate scores using core.py
+    auto = score_cars(auto)
 
     # Find the best 10 cars
     best = auto.sort_values("score", ascending=False)
@@ -35,3 +17,10 @@ if __name__ == "__main__":
     worst = auto.sort_values("score", ascending=True)
     print("\nWorst 10 cars:")
     print(worst.head(10))
+    # Check that all scores are between 0 and 1
+    assert auto["score"].between(0, 1).all()
+
+    # Check that all 398 cars are still present
+    assert len(auto) == 398
+
+    print("All checks passed!")
