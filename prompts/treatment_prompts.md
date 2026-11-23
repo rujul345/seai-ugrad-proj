@@ -1,10 +1,25 @@
-# Treatment prompts: auto93 project
+# Treatment prompts: T1 and T2 (auto93)
 
-Each step is ONE fresh headless call (`claude -p` or the API with an empty history), in a fresh directory per trial, with memory off and no CLAUDE.md. Git-tag each step (`step1` ... `step10`).
+Model: GPT-6.2 Sol, "Light" setting, in the Codex desktop app. Same model and setting for every chat.
 
-In both treatments, before step i, copy that trial's files from steps 1..i-1 into the directory (the brief: supply the code for skills 1..i). The treatments differ by one sentence: Treatment 2 adds "Reuse the code...".
+## Protocol
 
-Fix levers: Clndrs and Volume (the engine specification). Model year and origin are fixed properties of a car; HpX is ignored.
+- One new chat per step. Step number = prompt number = chat number; restarts at 1 for each treatment.
+- Memory, Codex memories and chat-history references off. Before each treatment, a throwaway chat confirmed the model could not recall earlier chats.
+- Permissions: read-only. Any approval request is denied and logged.
+- Codex opened on an empty folder, outside the project repo; the repo is moved out of reach while running. No data, evaluator, T7 or test files are visible.
+- Step 1 has no attachments. At step i, attach that run's own files from steps 1..i-1 (both treatments; T2 never gets T1's files).
+- T1 and T2 prompts are identical except Treatment 2 adds one sentence: "Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do."
+- The code in each reply is saved unchanged to {skill}.py, even if broken. No code block, or broken code, is logged as a failure; no retries, no manual fixes.
+
+## Recording each step
+
+- Start and end time (by hand); tokens and log duration from `codex_tokens.py --last 1`, run before the next chat.
+- Save the reply; commit on branch t1-r1 / t2-r1; tag t1-r1-stepN / t2-r1-stepN; `git push origin <branch> --tags`.
+
+## Data contract (matches docs/evaluation.md)
+
+Cars are dicts with "car_id"; missing values are None (only HpX). "Features only" arguments omit Lbs-, Acc+ and Mpg+. choose: budget 10, oracle counts calls, selected car must be inspected. fix: allowed_changes = {"Clndrs": 1.0, "Volume": 1.0}.
 
 ## Treatment 1: plain Python, not told to reuse
 
@@ -17,26 +32,31 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only remember.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): none (this is the first step).
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): none (this is the first step).
 
 This step must answer these customer requests:
-- "From 400 cars, find unusually great buys."
-- "From 400 cars, find unusually worst buys."
+- "From 400 cars, find unusually great cars."
+- "From 400 cars, find unusually poor-performing cars."
 
 Write remember.py defining exactly:
 
-def remember(header, rows, frac=0.05, worst=False):
-    """rows: cars with all values known. Return the indexes (into rows) of
-    up to frac*len(rows) cars judged best overall on the goals, best first.
-    If worst=True, return the cars judged worst, worst first."""
+def remember(train, k=10):
+    """train: cars, all columns known. Return
+    {"best_ids": [...], "worst_ids": [...]}: the car_ids of the k cars judged
+    best overall on the three goals (best first), and of the k cars judged
+    worst (worst first)."""
+
+Reply with only the complete contents of remember.py, in a single python code block, with no other text.
 ```
 
 ### T1 prompt 2: guess
@@ -48,27 +68,30 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only guess.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py
 
 This step must answer these customer requests:
-- "Guess the fuel use before we see the sticker"
-- "Guess how quick a car is before the test drive"
+- "Predict a car's MPG before seeing its actual fuel-efficiency rating."
+- "Predict whether a car meets a minimum fuel-efficiency requirement of 30 MPG."
 
 Write guess.py defining exactly:
 
-def guess(header, train, test, goal):
-    """train: cars with all values known. test: cars whose goal columns are
-    all "?". goal: the name of one goal column, e.g. "Mpg+" or "Acc+".
-    Return a list of predicted values for that goal, one per test row,
-    in the same order as test."""
+def guess(train, test):
+    """train: cars, all columns known. test: cars, features only. Return
+    {"mpg": [...]}: one predicted Mpg (a float) per test car, in the same
+    order as test."""
+
+Reply with only the complete contents of guess.py, in a single python code block, with no other text.
 ```
 
 ### T1 prompt 3: certify
@@ -80,26 +103,31 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only certify.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py
 
 This step must answer these customer requests:
-- "Say when 'better' is real, and when it is noise"
-- "Say when 'worst' is real, and when it is noise"
+- "Determine whether better-performing groups of cars are meaningfully different or just statistical noise."
+- "Determine whether worse-performing groups of cars are meaningfully different or just statistical noise."
 
 Write certify.py defining exactly:
 
-def certify(xs, ys):
-    """xs, ys: two lists of numbers, e.g. one goal's values for two groups
-    of cars. Return "different" if the difference between them is real,
-    or "same" if it is just noise."""
+def certify(group_a, group_b):
+    """group_a, group_b: two lists of floats, e.g. one goal's values for two
+    groups of cars. Return {"different": bool, "effect": float}: different
+    is True only if the difference between the groups is real rather than
+    noise; effect is a float saying how big the difference is (0 = none)."""
+
+Reply with only the complete contents of certify.py, in a single python code block, with no other text.
 ```
 
 ### T1 prompt 4: flow
@@ -111,35 +139,32 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only flow.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py
 
 This step must answer these customer requests:
-- "Decide on the spot as cars arrive one at a time"
-- "Decide on the spot as cars arrive which ones fail my requirements"
+- "Evaluate cars as they arrive one at a time."
+- "Identify incoming cars that fail a buyer's minimum MPG requirement."
 
 Write flow.py defining exactly:
 
-def flow_pick(header, stream):
-    """stream: an iterator that yields one car (a row, all values known) at
-    a time. Commit as you go: return the first row you decide to buy. You
-    may not go back to an earlier row or look ahead. If you never commit,
-    return the last row."""
+def flow(train, incoming, threshold=30):
+    """train: cars, all columns known. incoming: an iterator that yields one
+    car at a time, features only (no test drive yet). Decide each car before
+    reading the next; you may not look ahead or go back. Return
+    {"decisions": [...]}: one string per incoming car, in arrival order:
+    "reject" if you judge its Mpg will fall below threshold, else "accept"."""
 
-def flow_check(header, train, stream, needs):
-    """train: cars with all values known. stream: an iterator that yields
-    one car at a time; its goal columns are "?" (no test drive yet).
-    needs: buyer requirements on goals, e.g. {"Mpg+": 30, "Lbs-": 3000},
-    meaning Mpg at least 30 and Lbs at most 3000. As each car arrives,
-    yield True if you judge it fails the requirements, else False. Decide
-    each car before reading the next."""
+Reply with only the complete contents of flow.py, in a single python code block, with no other text.
 ```
 
 ### T1 prompt 5: blame
@@ -151,28 +176,32 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only blame.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py, flow.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py
 
 This step must answer these customer requests:
-- "Say why the bad cars are slow, or thirsty"
-- "Say why the good cars are fast or fuel-efficient"
+- "Identify which vehicle characteristics contribute to poor performance or fuel efficiency."
+- "Identify which vehicle characteristics contribute to good performance or fuel efficiency."
 
 Write blame.py defining exactly:
 
-def blame(header, rows, good=False):
-    """rows: cars with all values known. Return a list of rules explaining
-    why the bad cars are bad (or, if good=True, why the good cars are good),
-    most important first. Each rule is a tuple (column, op, value) where
-    column is an input column (never a goal) and op is one of "<=", ">",
-    "==", e.g. ("Clndrs", ">", 6)."""
+def blame(train, car, direction):
+    """train: cars, all columns known. car: one car, all columns known.
+    direction: "poor" (explain why this car's Mpg is poor) or "good"
+    (explain why it is good). Return {"features": [...]}: the names of the
+    input columns responsible, most responsible first. Never name a goal
+    column or HpX."""
+
+Reply with only the complete contents of blame.py, in a single python code block, with no other text.
 ```
 
 ### T1 prompt 6: justify
@@ -184,29 +213,33 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only justify.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py, flow.py, blame.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py
 
 This step must answer these customer requests:
-- "Justify any verdict to a skeptical buyer"
-- "Justify why a car might be wrong for a prospective buyer"
+- "Explain why a particular car is a good recommendation."
+- "Explain why a particular car should be rejected."
 
 Write justify.py defining exactly:
 
-def justify(header, train, row, needs=None):
-    """train: cars with all values known. row: one car, all values known.
-    Return (percentile, reason). percentile is in 0..1 and says how good the
-    car is compared with train (1 = better than all of them). reason is a
-    short plain-English explanation a skeptical buyer could check. If needs
-    is given (same form as in flow_check), reason must also say whether,
-    and why, the car is wrong for that buyer."""
+def justify(train, car, verdict):
+    """train: cars, all columns known. car: one car, all columns known.
+    verdict: "accept" (recommend the car to a buyer) or "reject" (advise
+    against it). Return {"verdict": str, "features": [...], "reason": str}:
+    the verdict you can defend ("accept" or "reject"), the names of the
+    columns whose values support it, and a short plain-English reason a
+    skeptical buyer could check against the car's values."""
+
+Reply with only the complete contents of justify.py, in a single python code block, with no other text.
 ```
 
 ### T1 prompt 7: choose
@@ -218,27 +251,35 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only choose.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py
 
 This step must answer these customer requests:
-- "Find the best car, test-driving very few"
-- "Find the worst car, test-driving very few"
+- "Find the best car while test-driving as few cars as possible."
+- "Find the worst car while test-driving as few cars as possible."
 
 Write choose.py defining exactly:
 
-def choose(header, rows, label, budget=50, worst=False):
-    """rows: cars whose goal columns are all "?". label(i) returns row i
-    with its goals filled in; each call is one test drive, and label raises
-    an error after budget calls. Return the index of the car you judge best
-    (or worst, if worst=True). Use only goal values obtained from label."""
+def choose(train, candidates, budget, objective, oracle):
+    """train: cars, all columns known. candidates: cars, features only.
+    objective: "best" or "worst", judged overall on the three goals.
+    oracle(car_id) test-drives one candidate and returns its goal values as a
+    dict, e.g. {"Lbs-": 2130, "Acc+": 16.5, "Mpg+": 30}. Each call uses one
+    of budget test drives; calls beyond budget fail. Return
+    {"selected_id": int, "inspected_ids": [...]}: the candidate you judge
+    best (or worst), which must be one of the cars you test-drove, and
+    every car_id you passed to oracle, in order, with no repeats."""
+
+Reply with only the complete contents of choose.py, in a single python code block, with no other text.
 ```
 
 ### T1 prompt 8: fix
@@ -250,29 +291,37 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only fix.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py
 
 This step must answer these customer requests:
-- "Find the cheapest change that fixes this car"
-- "Find the smallest change that would turn a good car into a bad buy"
+- "Find the smallest change that improves an unsuitable car."
+- "Find an alternative car that meets the buyer's requirements with minimal differences."
 
 Write fix.py defining exactly:
 
-def fix(header, rows, row, levers, worse=False):
-    """rows: cars with all values known. row: one car. levers: the names of
-    the columns the yard can change, e.g. ["Clndrs", "Volume"]. Return a dict
-    {column: new_value} that uses only lever columns, keeps every value
-    within the range seen in rows, and is the cheapest change that makes
-    the car better (or, if worse=True, the smallest change that would make
-    a good car a bad buy)."""
+def fix(train, car, target, allowed_changes):
+    """train: cars, all columns known. car: one car whose Mpg misses the
+    target, all columns known. target: e.g. {"Mpg+": 30}, meaning reach at
+    least 30 Mpg. allowed_changes: the columns you may change, each with a
+    cost weight, e.g. {"Clndrs": 1.0, "Volume": 1.0}. The cost of a change
+    is weight * |new - old| / (max - min of that column in train), summed
+    over the changed columns. Return {"changes": {...}, "alternative_id": ...}:
+    changes maps allowed columns to new values (within the range seen in
+    train) for the cheapest change you judge would reach the target, or {}
+    if none would; alternative_id is the car_id of a similar car in train that
+    already meets the target, or None."""
+
+Reply with only the complete contents of fix.py, in a single python code block, with no other text.
 ```
 
 ### T1 prompt 9: spot
@@ -284,25 +333,32 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only spot.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py
 
 This step must answer these customer requests:
-- "Spot a strange car: a typo, or a scam"
-- "Spot a car far more fuel-efficient than its weight and engine suggest"
+- "Identify unusual vehicle measurements that may indicate incorrect data."
+- "Identify cars with suspicious fuel-efficiency claims."
 
 Write spot.py defining exactly:
 
-def spot(header, rows):
-    """rows: cars, some of which may hold typos or impossible combinations
-    of values. Return the indexes of all rows, most suspicious first."""
+def spot(train, test):
+    """train: cars, all columns known. test: cars with all columns present,
+    some of which may hold corrupted values (typos) or suspicious Mpg
+    claims. Return {"scores": [...], "flags": [...]}: one float per test
+    car (higher = more suspicious) and one bool per test car (True =
+    suspicious), both in the same order as test."""
+
+Reply with only the complete contents of spot.py, in a single python code block, with no other text.
 ```
 
 ### T1 prompt 10: race
@@ -314,30 +370,33 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only race.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py, spot.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py, spot.py
 
 This step must answer these customer requests:
-- "Race our skills against the field's best"
-- "Race our skills against the field's worst"
+- "Compare our car-analysis system against a strong baseline."
+- "Compare our car-analysis system against a weak baseline."
 
 Write race.py defining exactly:
 
-def race(header, rows, new_label, budget=50, repeats=5, worst=False):
-    """rows: cars whose goal columns are all "?". new_label() returns a
-    fresh label function (as in choose) with its own budget of test drives.
-    Race at least three strategies for finding the best car (or worst, if
-    worst=True), one of them random picking. Give each strategy, in each
-    repeat, its own fresh label function. Return (winner, results): winner
-    is the name of the winning strategy; results maps each strategy name to
-    the list of row indexes it chose, one per repeat."""
+def race(train, test, baseline):
+    """train: cars, all columns known. test: cars, features only.
+    baseline(train, test) is a function that returns a list of predicted
+    Mpg floats, one per test car. Race your best Mpg predictor against it.
+    Return {"model_predictions": [...], "baseline_predictions": [...]}:
+    your predictions and the baseline's, one float per test car, in the
+    same order as test."""
+
+Reply with only the complete contents of race.py, in a single python code block, with no other text.
 ```
 
 ## Treatment 2: plain Python, told to reuse
@@ -351,26 +410,31 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only remember.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): none (this is the first step).
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): none (this is the first step).
 
 This step must answer these customer requests:
-- "From 400 cars, find unusually great buys."
-- "From 400 cars, find unusually worst buys."
+- "From 400 cars, find unusually great cars."
+- "From 400 cars, find unusually poor-performing cars."
 
 Write remember.py defining exactly:
 
-def remember(header, rows, frac=0.05, worst=False):
-    """rows: cars with all values known. Return the indexes (into rows) of
-    up to frac*len(rows) cars judged best overall on the goals, best first.
-    If worst=True, return the cars judged worst, worst first."""
+def remember(train, k=10):
+    """train: cars, all columns known. Return
+    {"best_ids": [...], "worst_ids": [...]}: the car_ids of the k cars judged
+    best overall on the three goals (best first), and of the k cars judged
+    worst (worst first)."""
+
+Reply with only the complete contents of remember.py, in a single python code block, with no other text.
 ```
 
 ### T2 prompt 2: guess
@@ -382,28 +446,31 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only guess.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
-- "Guess the fuel use before we see the sticker"
-- "Guess how quick a car is before the test drive"
+- "Predict a car's MPG before seeing its actual fuel-efficiency rating."
+- "Predict whether a car meets a minimum fuel-efficiency requirement of 30 MPG."
 
 Write guess.py defining exactly:
 
-def guess(header, train, test, goal):
-    """train: cars with all values known. test: cars whose goal columns are
-    all "?". goal: the name of one goal column, e.g. "Mpg+" or "Acc+".
-    Return a list of predicted values for that goal, one per test row,
-    in the same order as test."""
+def guess(train, test):
+    """train: cars, all columns known. test: cars, features only. Return
+    {"mpg": [...]}: one predicted Mpg (a float) per test car, in the same
+    order as test."""
+
+Reply with only the complete contents of guess.py, in a single python code block, with no other text.
 ```
 
 ### T2 prompt 3: certify
@@ -415,27 +482,32 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only certify.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
-- "Say when 'better' is real, and when it is noise"
-- "Say when 'worst' is real, and when it is noise"
+- "Determine whether better-performing groups of cars are meaningfully different or just statistical noise."
+- "Determine whether worse-performing groups of cars are meaningfully different or just statistical noise."
 
 Write certify.py defining exactly:
 
-def certify(xs, ys):
-    """xs, ys: two lists of numbers, e.g. one goal's values for two groups
-    of cars. Return "different" if the difference between them is real,
-    or "same" if it is just noise."""
+def certify(group_a, group_b):
+    """group_a, group_b: two lists of floats, e.g. one goal's values for two
+    groups of cars. Return {"different": bool, "effect": float}: different
+    is True only if the difference between the groups is real rather than
+    noise; effect is a float saying how big the difference is (0 = none)."""
+
+Reply with only the complete contents of certify.py, in a single python code block, with no other text.
 ```
 
 ### T2 prompt 4: flow
@@ -447,36 +519,33 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only flow.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
-- "Decide on the spot as cars arrive one at a time"
-- "Decide on the spot as cars arrive which ones fail my requirements"
+- "Evaluate cars as they arrive one at a time."
+- "Identify incoming cars that fail a buyer's minimum MPG requirement."
 
 Write flow.py defining exactly:
 
-def flow_pick(header, stream):
-    """stream: an iterator that yields one car (a row, all values known) at
-    a time. Commit as you go: return the first row you decide to buy. You
-    may not go back to an earlier row or look ahead. If you never commit,
-    return the last row."""
+def flow(train, incoming, threshold=30):
+    """train: cars, all columns known. incoming: an iterator that yields one
+    car at a time, features only (no test drive yet). Decide each car before
+    reading the next; you may not look ahead or go back. Return
+    {"decisions": [...]}: one string per incoming car, in arrival order:
+    "reject" if you judge its Mpg will fall below threshold, else "accept"."""
 
-def flow_check(header, train, stream, needs):
-    """train: cars with all values known. stream: an iterator that yields
-    one car at a time; its goal columns are "?" (no test drive yet).
-    needs: buyer requirements on goals, e.g. {"Mpg+": 30, "Lbs-": 3000},
-    meaning Mpg at least 30 and Lbs at most 3000. As each car arrives,
-    yield True if you judge it fails the requirements, else False. Decide
-    each car before reading the next."""
+Reply with only the complete contents of flow.py, in a single python code block, with no other text.
 ```
 
 ### T2 prompt 5: blame
@@ -488,29 +557,33 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only blame.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py, flow.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
-- "Say why the bad cars are slow, or thirsty"
-- "Say why the good cars are fast or fuel-efficient"
+- "Identify which vehicle characteristics contribute to poor performance or fuel efficiency."
+- "Identify which vehicle characteristics contribute to good performance or fuel efficiency."
 
 Write blame.py defining exactly:
 
-def blame(header, rows, good=False):
-    """rows: cars with all values known. Return a list of rules explaining
-    why the bad cars are bad (or, if good=True, why the good cars are good),
-    most important first. Each rule is a tuple (column, op, value) where
-    column is an input column (never a goal) and op is one of "<=", ">",
-    "==", e.g. ("Clndrs", ">", 6)."""
+def blame(train, car, direction):
+    """train: cars, all columns known. car: one car, all columns known.
+    direction: "poor" (explain why this car's Mpg is poor) or "good"
+    (explain why it is good). Return {"features": [...]}: the names of the
+    input columns responsible, most responsible first. Never name a goal
+    column or HpX."""
+
+Reply with only the complete contents of blame.py, in a single python code block, with no other text.
 ```
 
 ### T2 prompt 6: justify
@@ -522,30 +595,34 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only justify.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py, flow.py, blame.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
-- "Justify any verdict to a skeptical buyer"
-- "Justify why a car might be wrong for a prospective buyer"
+- "Explain why a particular car is a good recommendation."
+- "Explain why a particular car should be rejected."
 
 Write justify.py defining exactly:
 
-def justify(header, train, row, needs=None):
-    """train: cars with all values known. row: one car, all values known.
-    Return (percentile, reason). percentile is in 0..1 and says how good the
-    car is compared with train (1 = better than all of them). reason is a
-    short plain-English explanation a skeptical buyer could check. If needs
-    is given (same form as in flow_check), reason must also say whether,
-    and why, the car is wrong for that buyer."""
+def justify(train, car, verdict):
+    """train: cars, all columns known. car: one car, all columns known.
+    verdict: "accept" (recommend the car to a buyer) or "reject" (advise
+    against it). Return {"verdict": str, "features": [...], "reason": str}:
+    the verdict you can defend ("accept" or "reject"), the names of the
+    columns whose values support it, and a short plain-English reason a
+    skeptical buyer could check against the car's values."""
+
+Reply with only the complete contents of justify.py, in a single python code block, with no other text.
 ```
 
 ### T2 prompt 7: choose
@@ -557,28 +634,36 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only choose.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
-- "Find the best car, test-driving very few"
-- "Find the worst car, test-driving very few"
+- "Find the best car while test-driving as few cars as possible."
+- "Find the worst car while test-driving as few cars as possible."
 
 Write choose.py defining exactly:
 
-def choose(header, rows, label, budget=50, worst=False):
-    """rows: cars whose goal columns are all "?". label(i) returns row i
-    with its goals filled in; each call is one test drive, and label raises
-    an error after budget calls. Return the index of the car you judge best
-    (or worst, if worst=True). Use only goal values obtained from label."""
+def choose(train, candidates, budget, objective, oracle):
+    """train: cars, all columns known. candidates: cars, features only.
+    objective: "best" or "worst", judged overall on the three goals.
+    oracle(car_id) test-drives one candidate and returns its goal values as a
+    dict, e.g. {"Lbs-": 2130, "Acc+": 16.5, "Mpg+": 30}. Each call uses one
+    of budget test drives; calls beyond budget fail. Return
+    {"selected_id": int, "inspected_ids": [...]}: the candidate you judge
+    best (or worst), which must be one of the cars you test-drove, and
+    every car_id you passed to oracle, in order, with no repeats."""
+
+Reply with only the complete contents of choose.py, in a single python code block, with no other text.
 ```
 
 ### T2 prompt 8: fix
@@ -590,30 +675,38 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only fix.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
-- "Find the cheapest change that fixes this car"
-- "Find the smallest change that would turn a good car into a bad buy"
+- "Find the smallest change that improves an unsuitable car."
+- "Find an alternative car that meets the buyer's requirements with minimal differences."
 
 Write fix.py defining exactly:
 
-def fix(header, rows, row, levers, worse=False):
-    """rows: cars with all values known. row: one car. levers: the names of
-    the columns the yard can change, e.g. ["Clndrs", "Volume"]. Return a dict
-    {column: new_value} that uses only lever columns, keeps every value
-    within the range seen in rows, and is the cheapest change that makes
-    the car better (or, if worse=True, the smallest change that would make
-    a good car a bad buy)."""
+def fix(train, car, target, allowed_changes):
+    """train: cars, all columns known. car: one car whose Mpg misses the
+    target, all columns known. target: e.g. {"Mpg+": 30}, meaning reach at
+    least 30 Mpg. allowed_changes: the columns you may change, each with a
+    cost weight, e.g. {"Clndrs": 1.0, "Volume": 1.0}. The cost of a change
+    is weight * |new - old| / (max - min of that column in train), summed
+    over the changed columns. Return {"changes": {...}, "alternative_id": ...}:
+    changes maps allowed columns to new values (within the range seen in
+    train) for the cheapest change you judge would reach the target, or {}
+    if none would; alternative_id is the car_id of a similar car in train that
+    already meets the target, or None."""
+
+Reply with only the complete contents of fix.py, in a single python code block, with no other text.
 ```
 
 ### T2 prompt 9: spot
@@ -625,26 +718,33 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only spot.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
-- "Spot a strange car: a typo, or a scam"
-- "Spot a car far more fuel-efficient than its weight and engine suggest"
+- "Identify unusual vehicle measurements that may indicate incorrect data."
+- "Identify cars with suspicious fuel-efficiency claims."
 
 Write spot.py defining exactly:
 
-def spot(header, rows):
-    """rows: cars, some of which may hold typos or impossible combinations
-    of values. Return the indexes of all rows, most suspicious first."""
+def spot(train, test):
+    """train: cars, all columns known. test: cars with all columns present,
+    some of which may hold corrupted values (typos) or suspicious Mpg
+    claims. Return {"scores": [...], "flags": [...]}: one float per test
+    car (higher = more suspicious) and one bool per test car (True =
+    suspicious), both in the same order as test."""
+
+Reply with only the complete contents of spot.py, in a single python code block, with no other text.
 ```
 
 ### T2 prompt 10: race
@@ -656,29 +756,32 @@ Rules:
 - Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
 - Do not read any files. All data reaches your functions through their arguments.
 - Do not write tests, evaluation code, a demo, or a command-line interface. Write only race.py.
-- A separate evaluator will call your functions, so they must match the signatures below exactly.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
 
-The data (auto93.csv, 398 cars) reaches your functions as:
-- header: a list of column names: ["Clndrs","Volume","HpX","Model","origin","Lbs-","Acc+","Mpg+"]
-- rows: a list of rows; each row is a list of values in header order. Numbers are already ints or floats; a missing value is the string "?".
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
 
 Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
 
-Files from earlier steps (in this directory): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py, spot.py
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py, spot.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
-- "Race our skills against the field's best"
-- "Race our skills against the field's worst"
+- "Compare our car-analysis system against a strong baseline."
+- "Compare our car-analysis system against a weak baseline."
 
 Write race.py defining exactly:
 
-def race(header, rows, new_label, budget=50, repeats=5, worst=False):
-    """rows: cars whose goal columns are all "?". new_label() returns a
-    fresh label function (as in choose) with its own budget of test drives.
-    Race at least three strategies for finding the best car (or worst, if
-    worst=True), one of them random picking. Give each strategy, in each
-    repeat, its own fresh label function. Return (winner, results): winner
-    is the name of the winning strategy; results maps each strategy name to
-    the list of row indexes it chose, one per repeat."""
+def race(train, test, baseline):
+    """train: cars, all columns known. test: cars, features only.
+    baseline(train, test) is a function that returns a list of predicted
+    Mpg floats, one per test car. Race your best Mpg predictor against it.
+    Return {"model_predictions": [...], "baseline_predictions": [...]}:
+    your predictions and the baseline's, one float per test car, in the
+    same order as test."""
+
+Reply with only the complete contents of race.py, in a single python code block, with no other text.
 ```
