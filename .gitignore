@@ -1,0 +1,14 @@
+# Python cache and compiled bytecode
+__pycache__/
+*.py[cod]
+
+# Test and coverage output
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local editor and OS files
+.idea/
+.DS_Store
+Thumbs.db
