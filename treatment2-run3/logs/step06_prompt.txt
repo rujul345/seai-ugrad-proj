@@ -1,0 +1,267 @@
+You are writing step 6 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only justify.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py
+Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
+
+This step must answer these customer requests:
+- "Explain why a particular car is a good recommendation."
+- "Explain why a particular car should be rejected."
+
+Write justify.py defining exactly:
+
+def justify(train, car, verdict):
+    """train: cars, all columns known. car: one car, all columns known.
+    verdict: "accept" (recommend the car to a buyer) or "reject" (advise
+    against it). Return {"verdict": str, "features": [...], "reason": str}:
+    the verdict you can defend ("accept" or "reject"), the names of the
+    columns whose values support it, and a short plain-English reason a
+    skeptical buyer could check against the car's values."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+def remember(train, k=10):
+    """Return the IDs of the k best and k worst cars on the three goals."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    bounds = {}
+    for goal in goals:
+        values = [car[goal] for car in train]
+        bounds[goal] = (min(values), max(values))
+
+    def distance_squared(car):
+        # Equal-weight squared distance from the ideal car, after scaling.
+        total = 0.0
+        for goal in goals:
+            low, high = bounds[goal]
+            if high == low:
+                continue
+
+            value = car[goal]
+            gap = value - low if goal.endswith("-") else high - value
+            total += (gap / (high - low)) ** 2
+        return total
+
+    ranked = sorted(train, key=lambda car: (distance_squared(car), car["car_id"]))
+    return {
+        "best_ids": [car["car_id"] for car in ranked[:k]],
+        "worst_ids": [car["car_id"] for car in reversed(ranked[-k:])],
+    }
+
+
+----- guess.py -----
+import math
+
+
+def guess(train, test):
+    """Return one predicted MPG per test car, in test order.
+
+    A prediction of at least 30.0 meets the fuel-efficiency requirement.
+    """
+    if not train:
+        return {"mpg": [0.0 for _ in test]}
+
+    examples = [
+        (
+            car["Clndrs"],
+            math.log(car["Volume"]),
+            car["Model"],
+            car["origin"],
+            car["Mpg+"],
+        )
+        for car in train
+    ]
+
+    predictions = []
+    for car in test:
+        cylinders = car["Clndrs"]
+        log_volume = math.log(car["Volume"])
+        year = car["Model"]
+        origin = car["origin"]
+
+        exact_matches = []
+        neighbors = []
+        for other_cylinders, other_volume, other_year, other_origin, mpg in examples:
+            distance_squared = (
+                ((log_volume - other_volume) / 0.25) ** 2
+                + ((year - other_year) / 3.0) ** 2
+                + ((cylinders - other_cylinders) / 4.0) ** 2
+                + 0.25 * (origin != other_origin)
+            )
+            if distance_squared == 0.0:
+                exact_matches.append(mpg)
+            neighbors.append((distance_squared, mpg))
+
+        if exact_matches:
+            predictions.append(sum(exact_matches) / len(exact_matches))
+            continue
+
+        neighbors.sort(key=lambda neighbor: neighbor[0])
+        cutoff = neighbors[min(11, len(neighbors) - 1)][0]
+        weighted_mpg = 0.0
+        total_weight = 0.0
+        for distance_squared, mpg in neighbors:
+            if distance_squared > cutoff:
+                break
+            weight = 1.0 / (distance_squared + 0.15)
+            weighted_mpg += weight * mpg
+            total_weight += weight
+
+        predictions.append(weighted_mpg / total_weight)
+
+    return {"mpg": predictions}
+
+
+----- certify.py -----
+import math
+import random
+from itertools import combinations
+
+
+def certify(group_a, group_b):
+    """Compare two groups using absolute Cliff's delta and a permutation test."""
+    if not group_a or not group_b:
+        return {"different": False, "effect": 0.0}
+
+    if len(group_a) > len(group_b):
+        group_a, group_b = group_b, group_a
+
+    size_a = len(group_a)
+    size_b = len(group_b)
+    total_size = size_a + size_b
+    values = group_a + group_b
+    order = sorted(range(total_size), key=values.__getitem__)
+
+    # Double the average ranks so ties and test statistics use exact integers.
+    ranks = [0] * total_size
+    start = 0
+    while start < total_size:
+        end = start + 1
+        while end < total_size and values[order[end]] == values[order[start]]:
+            end += 1
+        doubled_rank = start + end + 1
+        for position in range(start, end):
+            ranks[order[position]] = doubled_rank
+        start = end
+
+    center = size_a * (total_size + 1)
+    observed = abs(sum(ranks[:size_a]) - center)
+    effect = observed / (size_a * size_b)
+
+    # Require at least a small effect by the usual Cliff's delta convention.
+    if effect < 0.147:
+        return {"different": False, "effect": effect}
+
+    # Under the null, either group's labels can be assigned to the pooled
+    # observations. Count assignments at least as extreme in either direction.
+    assignment_count = math.comb(total_size, size_a)
+    if assignment_count <= 10_000:
+        extreme = sum(
+            abs(sum(assignment) - center) >= observed
+            for assignment in combinations(ranks, size_a)
+        )
+        different = 20 * extreme <= assignment_count
+    else:
+        trials = 9_999
+        # Include the observed assignment in the Monte Carlo p-value.
+        extreme = 1
+        for _ in range(trials):
+            assignment = random.sample(ranks, size_a)
+            if abs(sum(assignment) - center) >= observed:
+                extreme += 1
+        different = 20 * extreme <= trials + 1
+
+    return {"different": different, "effect": effect}
+
+
+----- flow.py -----
+from guess import guess
+
+
+def flow(train, incoming, threshold=30):
+    """Predict each arriving car's MPG and decide before advancing the iterator."""
+    decisions = []
+    for car in incoming:
+        mpg = guess(train, [car])["mpg"][0]
+        decisions.append("reject" if mpg < threshold else "accept")
+    return {"decisions": decisions}
+
+
+----- blame.py -----
+from math import comb
+
+from guess import guess
+
+
+def blame(train, car, direction):
+    """Rank the input features that push this car's predicted MPG in the requested direction."""
+    if not train:
+        return {"features": []}
+
+    features = ("Clndrs", "Volume", "Model", "origin")
+    feature_count = len(features)
+    full_mask = (1 << feature_count) - 1
+    target = tuple(car[name] for name in features)
+    background = [tuple(example[name] for name in features) for example in train]
+
+    # For each subset, keep the target's selected inputs and fill the
+    # remaining inputs together from each training car.
+    coalition_rows = []
+    prediction_keys = {}
+    for mask in range(full_mask + 1):
+        rows = []
+        for example in background:
+            row = tuple(
+                target[index] if mask & (1 << index) else example[index]
+                for index in range(feature_count)
+            )
+            rows.append(row)
+            prediction_keys.setdefault(row, len(prediction_keys))
+        coalition_rows.append(rows)
+
+    test = [dict(zip(features, row)) for row in prediction_keys]
+    predictions = guess(train, test)["mpg"]
+    coalition_mpg = [
+        sum(predictions[prediction_keys[row]] for row in rows) / len(rows)
+        for rows in coalition_rows
+    ]
+
+    # Shapley weights average each feature's MPG change over all orders
+    # in which the target's inputs could be added.
+    sign = -1 if direction == "poor" else 1
+    contributions = []
+    for index, name in enumerate(features):
+        bit = 1 << index
+        contribution = 0.0
+        for mask in range(full_mask + 1):
+            if mask & bit:
+                continue
+            subset_size = bin(mask).count("1")
+            weight = 1 / (feature_count * comb(feature_count - 1, subset_size))
+            contribution += weight * (coalition_mpg[mask | bit] - coalition_mpg[mask])
+
+        score = sign * contribution
+        if score > 1e-9:
+            contributions.append((name, score))
+
+    contributions.sort(key=lambda item: -item[1])
+    return {"features": [name for name, score in contributions]}
+
+
+Reply with only the complete contents of justify.py, in a single python code block, with no other text.
