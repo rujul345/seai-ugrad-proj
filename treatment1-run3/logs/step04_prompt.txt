@@ -1,0 +1,206 @@
+You are writing step 4 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only flow.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py
+
+This step must answer these customer requests:
+- "Evaluate cars as they arrive one at a time."
+- "Identify incoming cars that fail a buyer's minimum MPG requirement."
+
+Write flow.py defining exactly:
+
+def flow(train, incoming, threshold=30):
+    """train: cars, all columns known. incoming: an iterator that yields one
+    car at a time, features only (no test drive yet). Decide each car before
+    reading the next; you may not look ahead or go back. Return
+    {"decisions": [...]}: one string per incoming car, in arrival order:
+    "reject" if you judge its Mpg will fall below threshold, else "accept"."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+def remember(train, k=10):
+    """Return the IDs of the k best and k worst cars on the three goals."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    bounds = []
+    for goal in goals:
+        values = [car[goal] for car in train]
+        low, high = min(values), max(values)
+        ideal = low if goal.endswith("-") else high
+        bounds.append((goal, ideal, high - low))
+
+    def distance_squared(car):
+        return sum(
+            ((car[goal] - ideal) / span) ** 2
+            for goal, ideal, span in bounds
+            if span
+        )
+
+    scored = [(distance_squared(car), car["car_id"]) for car in train]
+    best = sorted(scored)
+    worst = sorted(scored, key=lambda pair: (-pair[0], pair[1]))
+    return {
+        "best_ids": [car_id for _, car_id in best[:k]],
+        "worst_ids": [car_id for _, car_id in worst[:k]],
+    }
+
+
+----- guess.py -----
+from math import exp, log1p
+
+
+def guess(train, test):
+    """Return one predicted MPG float per test car, in test order."""
+    if not test:
+        return {"mpg": []}
+    if not train:
+        return {"mpg": [30.0 for _ in test]}
+
+    columns = ("Volume", "Model", "Clndrs")
+    scales = (0.35, 4.0, 2.0)
+    origins = (1, 2, 3)
+
+    def numeric_features(car):
+        volume = car.get("Volume")
+        return (
+            log1p(volume) if volume is not None else None,
+            car.get("Model"),
+            car.get("Clndrs"),
+        )
+
+    rows = [
+        (numeric_features(car), car.get("origin"), float(car["Mpg+"]))
+        for car in train
+    ]
+    values = [row[2] for row in rows]
+    low, high = min(values), max(values)
+
+    def predict(car):
+        target = numeric_features(car)
+        origin = car.get("origin")
+        neighbors = []
+
+        for features, source_origin, mpg in rows:
+            offsets = [
+                (value - center) / scale
+                if value is not None and center is not None else 0.0
+                for value, center, scale in zip(features, target, scales)
+            ]
+            origin_offsets = [
+                float(source_origin == group) - float(origin == group)
+                if source_origin is not None and origin is not None else 0.0
+                for group in origins
+            ]
+            distance = (
+                offsets[0] ** 2
+                + offsets[1] ** 2
+                + 0.35 * offsets[2] ** 2
+                + 0.30 * sum(offset ** 2 for offset in origin_offsets)
+            )
+            neighbors.append((distance, [1.0, *offsets, *origin_offsets], mpg))
+
+        distances = sorted(distance for distance, _, _ in neighbors)
+        bandwidth = max(0.15, distances[min(23, len(distances) - 1)])
+        size = 1 + len(columns) + len(origins)
+        system = [[0.0] * (size + 1) for _ in range(size)]
+
+        for distance, features, mpg in neighbors:
+            weight = exp(-distance / bandwidth)
+            for i, feature in enumerate(features):
+                weighted_feature = weight * feature
+                for j, other in enumerate(features):
+                    system[i][j] += weighted_feature * other
+                system[i][-1] += weighted_feature * mpg
+
+        penalty = 0.06 * system[0][0]
+        for i in range(1, size):
+            system[i][i] += penalty
+
+        # Eliminate the slopes to obtain the fitted MPG at the target.
+        for i in range(size - 1, 0, -1):
+            pivot = system[i][i]
+            for j in range(i):
+                factor = system[j][i] / pivot
+                for k in range(i):
+                    system[j][k] -= factor * system[i][k]
+                system[j][-1] -= factor * system[i][-1]
+
+        mpg = system[0][-1] / system[0][0]
+        return float(min(high, max(low, mpg)))
+
+    return {"mpg": [predict(car) for car in test]}
+
+
+----- certify.py -----
+from itertools import combinations
+from math import comb
+from random import sample
+
+
+def certify(group_a, group_b):
+    """Return a two-sided difference decision and the absolute Cliff's delta."""
+    if not group_a or not group_b:
+        return {"different": False, "effect": 0.0}
+
+    # Use the smaller group to keep each permutation inexpensive.
+    if len(group_a) > len(group_b):
+        group_a, group_b = group_b, group_a
+    size_a, size_b = len(group_a), len(group_b)
+    pooled = group_a + group_b
+    total = len(pooled)
+
+    # Double the average ranks so ties can be handled with exact integers.
+    order = sorted(range(total), key=pooled.__getitem__)
+    ranks = [0] * total
+    start = 0
+    while start < total:
+        end = start + 1
+        while end < total and pooled[order[end]] == pooled[order[start]]:
+            end += 1
+        rank = start + end + 1
+        for position in range(start, end):
+            ranks[order[position]] = rank
+        start = end
+
+    center = size_a * (total + 1)
+    observed = abs(sum(ranks[:size_a]) - center)
+    effect = observed / (size_a * size_b)
+    if effect < 0.147:
+        return {"different": False, "effect": effect}
+
+    # Under the null hypothesis, group labels are exchangeable.
+    assignments = comb(total, size_a)
+    if assignments <= 20_000:
+        extreme = sum(
+            abs(sum(selected) - center) >= observed
+            for selected in combinations(ranks, size_a)
+        )
+        p_value = extreme / assignments
+    else:
+        trials = 4_999
+        extreme = sum(
+            abs(sum(sample(ranks, size_a)) - center) >= observed
+            for _ in range(trials)
+        )
+        p_value = (extreme + 1) / (trials + 1)
+
+    return {"different": p_value <= 0.05, "effect": effect}
+
+
+Reply with only the complete contents of flow.py, in a single python code block, with no other text.
