@@ -1,0 +1,63 @@
+You are writing step 2 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only guess.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py
+
+This step must answer these customer requests:
+- "Predict a car's MPG before seeing its actual fuel-efficiency rating."
+- "Predict whether a car meets a minimum fuel-efficiency requirement of 30 MPG."
+
+Write guess.py defining exactly:
+
+def guess(train, test):
+    """train: cars, all columns known. test: cars, features only. Return
+    {"mpg": [...]}: one predicted Mpg (a float) per test car, in the same
+    order as test."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+def remember(train, k=10):
+    """Return the IDs of the k best and k worst cars by overall goal score."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = (("Lbs-", False), ("Acc+", True), ("Mpg+", True))
+    scales = []
+    for column, maximize in goals:
+        low = min(car[column] for car in train)
+        high = max(car[column] for car in train)
+        if high > low:
+            ideal = high if maximize else low
+            scales.append((column, ideal, high - low))
+
+    def distance_squared(car):
+        return sum(
+            ((car[column] - ideal) / span) ** 2
+            for column, ideal, span in scales
+        )
+
+    scored = [(distance_squared(car), car["car_id"]) for car in train]
+    best = sorted(scored)
+    worst = sorted(scored, key=lambda entry: (-entry[0], entry[1]))
+
+    return {
+        "best_ids": [car_id for _, car_id in best[:k]],
+        "worst_ids": [car_id for _, car_id in worst[:k]],
+    }
+
+
+Reply with only the complete contents of guess.py, in a single python code block, with no other text.
