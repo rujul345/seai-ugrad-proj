@@ -1,0 +1,174 @@
+You are writing step 4 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only flow.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py
+
+This step must answer these customer requests:
+- "Evaluate cars as they arrive one at a time."
+- "Identify incoming cars that fail a buyer's minimum MPG requirement."
+
+Write flow.py defining exactly:
+
+def flow(train, incoming, threshold=30):
+    """train: cars, all columns known. incoming: an iterator that yields one
+    car at a time, features only (no test drive yet). Decide each car before
+    reading the next; you may not look ahead or go back. Return
+    {"decisions": [...]}: one string per incoming car, in arrival order:
+    "reject" if you judge its Mpg will fall below threshold, else "accept"."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+def remember(train, k=10):
+    """Return the IDs of the k best and k worst cars on the three goals."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = []
+    for column, maximize in (("Lbs-", False), ("Acc+", True), ("Mpg+", True)):
+        low = min(car[column] for car in train)
+        high = max(car[column] for car in train)
+        if high > low:
+            ideal = high if maximize else low
+            goals.append((column, ideal, high - low))
+
+    def squared_distance_from_ideal(car):
+        return sum(
+            ((car[column] - ideal) / span) ** 2
+            for column, ideal, span in goals
+        )
+
+    scored = [(squared_distance_from_ideal(car), car["car_id"]) for car in train]
+    best = sorted(scored)[:k]
+    worst = sorted(scored, key=lambda entry: (-entry[0], entry[1]))[:k]
+    return {
+        "best_ids": [car_id for _, car_id in best],
+        "worst_ids": [car_id for _, car_id in worst],
+    }
+
+
+----- guess.py -----
+from math import exp, log
+
+
+def guess(train, test):
+    """Return one predicted MPG per test car, in input order."""
+    if not test:
+        return {"mpg": []}
+    if not train:
+        return {"mpg": [30.0] * len(test)}
+
+    def features(car):
+        return (
+            car["Clndrs"],
+            log(car["Volume"]),
+            car["Model"],
+            car["origin"],
+        )
+
+    examples = [(features(car), car["Mpg+"]) for car in train]
+    neighbor_count = min(12, len(examples))
+    predictions = []
+
+    for car in test:
+        cylinders, log_volume, year, origin = features(car)
+        neighbors = []
+        for (other_cylinders, other_volume, other_year, other_origin), mpg in examples:
+            distance = (
+                ((log_volume - other_volume) / 0.25) ** 2
+                + ((year - other_year) / 3.0) ** 2
+                + ((cylinders - other_cylinders) / 2.0) ** 2
+                + 0.35 * (origin != other_origin)
+            )
+            neighbors.append((distance, mpg))
+
+        neighbors.sort(key=lambda neighbor: neighbor[0])
+        bandwidth = max(0.2, neighbors[neighbor_count - 1][0])
+        cutoff = bandwidth * 4.0
+        weighted_mpg = 0.0
+        total_weight = 0.0
+        for distance, mpg in neighbors:
+            if distance > cutoff:
+                break
+            weight = exp(-2.0 * distance / bandwidth)
+            weighted_mpg += weight * mpg
+            total_weight += weight
+
+        predictions.append(weighted_mpg / total_weight)
+
+    return {"mpg": predictions}
+
+
+----- certify.py -----
+import math
+import random
+from itertools import combinations
+
+
+def certify(group_a, group_b):
+    """Return whether the groups differ and the absolute Cliff's delta."""
+    if not group_a or not group_b:
+        return {"different": False, "effect": 0.0}
+
+    if len(group_a) > len(group_b):
+        group_a, group_b = group_b, group_a
+
+    size_a = len(group_a)
+    size_b = len(group_b)
+    total = size_a + size_b
+    values = group_a + group_b
+    order = sorted(range(total), key=values.__getitem__)
+
+    # Use doubled ranks so tied observations can share an exact integer rank.
+    ranks = [0] * total
+    start = 0
+    while start < total:
+        end = start + 1
+        while end < total and values[order[end]] == values[order[start]]:
+            end += 1
+        doubled_rank = start + end + 1
+        for position in range(start, end):
+            ranks[order[position]] = doubled_rank
+        start = end
+
+    expected = size_a * (total + 1)
+    observed = abs(sum(ranks[:size_a]) - expected)
+    effect = observed / (size_a * size_b)
+
+    # Require a small or larger effect before testing for statistical significance.
+    if effect < 0.147:
+        return {"different": False, "effect": effect}
+
+    # Compare the observed rank difference against random group assignments.
+    assignments = math.comb(total, size_a)
+    if assignments <= 10000:
+        extreme = sum(
+            abs(sum(sample) - expected) >= observed
+            for sample in combinations(ranks, size_a)
+        )
+        p_value = extreme / assignments
+    else:
+        trials = 9999
+        extreme = sum(
+            abs(sum(random.sample(ranks, size_a)) - expected) >= observed
+            for _ in range(trials)
+        )
+        p_value = (extreme + 1) / (trials + 1)
+
+    return {"different": p_value <= 0.05, "effect": effect}
+
+
+Reply with only the complete contents of flow.py, in a single python code block, with no other text.
