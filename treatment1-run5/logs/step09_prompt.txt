@@ -1,0 +1,674 @@
+You are writing step 9 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only spot.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py
+
+This step must answer these customer requests:
+- "Identify unusual vehicle measurements that may indicate incorrect data."
+- "Identify cars with suspicious fuel-efficiency claims."
+
+Write spot.py defining exactly:
+
+def spot(train, test):
+    """train: cars, all columns known. test: cars with all columns present,
+    some of which may hold corrupted values (typos) or suspicious Mpg
+    claims. Return {"scores": [...], "flags": [...]}: one float per test
+    car (higher = more suspicious) and one bool per test car (True =
+    suspicious), both in the same order as test."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+def remember(train, k=10):
+    """Return the IDs of the k best and k worst cars on the three goals."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    scales = []
+    for goal in goals:
+        low = min(car[goal] for car in train)
+        high = max(car[goal] for car in train)
+        if high != low:
+            ideal = low if goal.endswith("-") else high
+            scales.append((goal, ideal, high - low))
+
+    def distance_squared(car):
+        return sum(
+            ((car[goal] - ideal) / span) ** 2
+            for goal, ideal, span in scales
+        )
+
+    # Rank by distance from the ideal after scaling each goal to unit range.
+    ranked = sorted(train, key=lambda car: (distance_squared(car), car["car_id"]))
+    return {
+        "best_ids": [car["car_id"] for car in ranked[:k]],
+        "worst_ids": [car["car_id"] for car in ranked[-k:][::-1]],
+    }
+
+
+----- guess.py -----
+def guess(train, test):
+    """Return one MPG prediction per test car, in the original test order."""
+    if not test:
+        return {"mpg": []}
+    if not train:
+        return {"mpg": [0.0 for _ in test]}
+
+    def features(car):
+        origin = car["origin"]
+        return (
+            car["Clndrs"],
+            car["Volume"],
+            car["Model"],
+            origin == 1,
+            origin == 2,
+            origin == 3,
+        )
+
+    inputs = [features(car) for car in train]
+    targets = [car["Mpg+"] for car in train]
+    baseline = sum(targets) / len(targets)
+    fitted = [baseline] * len(train)
+    minimum_leaf = 5
+    learning_rate = 0.08
+
+    def grow(rows, residuals, depth):
+        total = sum(residuals[row] for row in rows)
+        average = total / len(rows)
+        if depth == 0 or len(rows) < 2 * minimum_leaf:
+            return average
+
+        best_gain = 1e-12
+        best_split = None
+        for column in range(len(inputs[0])):
+            ordered = sorted(rows, key=lambda row: inputs[row][column])
+            left_total = 0.0
+            for size, row in enumerate(ordered[:-1], start=1):
+                left_total += residuals[row]
+                right_size = len(rows) - size
+                if size < minimum_leaf or right_size < minimum_leaf:
+                    continue
+                lower = inputs[row][column]
+                upper = inputs[ordered[size]][column]
+                if lower == upper:
+                    continue
+
+                left_mean = left_total / size
+                right_mean = (total - left_total) / right_size
+                gain = size * right_size / len(rows) * (left_mean - right_mean) ** 2
+                if gain > best_gain:
+                    best_gain = gain
+                    best_split = (column, (lower + upper) / 2, ordered, size)
+
+        if best_split is None:
+            return average
+
+        column, threshold, ordered, size = best_split
+        return (
+            column,
+            threshold,
+            grow(ordered[:size], residuals, depth - 1),
+            grow(ordered[size:], residuals, depth - 1),
+        )
+
+    def predict_tree(tree, values):
+        while isinstance(tree, tuple):
+            column, threshold, left, right = tree
+            tree = left if values[column] <= threshold else right
+        return tree
+
+    rows = list(range(len(train)))
+    trees = []
+    for _ in range(100):
+        residuals = [target - estimate for target, estimate in zip(targets, fitted)]
+        tree = grow(rows, residuals, 3)
+        trees.append(tree)
+        for row, values in enumerate(inputs):
+            fitted[row] += learning_rate * predict_tree(tree, values)
+
+    low, high = min(targets), max(targets)
+    predictions = []
+    for car in test:
+        values = features(car)
+        estimate = baseline + learning_rate * sum(
+            predict_tree(tree, values) for tree in trees
+        )
+        predictions.append(float(max(low, min(high, estimate))))
+
+    return {"mpg": predictions}
+
+
+----- certify.py -----
+from itertools import combinations
+from math import comb
+from random import sample
+
+
+def certify(group_a, group_b):
+    """Return whether two groups differ and the absolute Cliff's delta."""
+    if not group_a or not group_b:
+        return {"different": False, "effect": 0.0}
+
+    # Rank the pooled values, giving ties the same average rank.
+    pooled = sorted(
+        [(value, True) for value in group_a]
+        + [(value, False) for value in group_b]
+    )
+    doubled_ranks = []
+    observed_sum = 0
+    start = 0
+    while start < len(pooled):
+        end = start + 1
+        while end < len(pooled) and pooled[end][0] == pooled[start][0]:
+            end += 1
+        doubled_rank = start + 1 + end
+        for index in range(start, end):
+            doubled_ranks.append(doubled_rank)
+            if pooled[index][1]:
+                observed_sum += doubled_rank
+        start = end
+
+    size_a = len(group_a)
+    size_b = len(group_b)
+    total = size_a + size_b
+    observed_distance = abs(observed_sum - size_a * (total + 1))
+    effect = observed_distance / (size_a * size_b)
+    if effect < 0.147:
+        return {"different": False, "effect": effect}
+
+    # Either group's rank sum gives the same two-sided test statistic.
+    sample_size = min(size_a, size_b)
+    expected_sum = sample_size * (total + 1)
+    assignments = comb(total, sample_size)
+
+    if assignments <= 10_000:
+        extreme = sum(
+            abs(sum(ranks) - expected_sum) >= observed_distance
+            for ranks in combinations(doubled_ranks, sample_size)
+        )
+        p_value = extreme / assignments
+    else:
+        trials = 9_999
+        extreme = sum(
+            abs(sum(sample(doubled_ranks, sample_size)) - expected_sum)
+            >= observed_distance
+            for _ in range(trials)
+        )
+        p_value = (extreme + 1) / (trials + 1)
+
+    return {"different": p_value <= 0.05, "effect": effect}
+
+
+----- flow.py -----
+def flow(train, incoming, threshold=30):
+    """Classify each incoming car against the buyer's minimum MPG."""
+    def features(car):
+        origin = car["origin"]
+        return (
+            car["Clndrs"],
+            car["Volume"],
+            car["Model"],
+            origin == 1,
+            origin == 2,
+            origin == 3,
+        )
+
+    targets = [car["Mpg+"] >= threshold for car in train]
+    decisions = []
+    if not targets or all(targets) or not any(targets):
+        meets_threshold = targets[0] if targets else 0 >= threshold
+        decision = "accept" if meets_threshold else "reject"
+        for _ in incoming:
+            decisions.append(decision)
+        return {"decisions": decisions}
+
+    inputs = [features(car) for car in train]
+    baseline = sum(targets) / len(targets)
+    fitted = [baseline] * len(targets)
+    minimum_leaf = 5
+    learning_rate = 0.08
+
+    def grow(rows, residuals, depth):
+        total = sum(residuals[row] for row in rows)
+        average = total / len(rows)
+        if depth == 0 or len(rows) < 2 * minimum_leaf:
+            return average
+
+        best_gain = 1e-12
+        best_split = None
+        for column in range(len(inputs[0])):
+            ordered = sorted(rows, key=lambda row: inputs[row][column])
+            left_total = 0.0
+            for size, row in enumerate(ordered[:-1], start=1):
+                left_total += residuals[row]
+                right_size = len(rows) - size
+                if size < minimum_leaf or right_size < minimum_leaf:
+                    continue
+                lower = inputs[row][column]
+                upper = inputs[ordered[size]][column]
+                if lower == upper:
+                    continue
+
+                left_mean = left_total / size
+                right_mean = (total - left_total) / right_size
+                gain = size * right_size / len(rows) * (left_mean - right_mean) ** 2
+                if gain > best_gain:
+                    best_gain = gain
+                    best_split = (column, lower, ordered, size)
+
+        if best_split is None:
+            return average
+
+        column, cutoff, ordered, size = best_split
+        return (
+            column,
+            cutoff,
+            grow(ordered[:size], residuals, depth - 1),
+            grow(ordered[size:], residuals, depth - 1),
+        )
+
+    def predict_tree(tree, values):
+        while isinstance(tree, tuple):
+            column, cutoff, left, right = tree
+            tree = left if values[column] <= cutoff else right
+        return tree
+
+    # Fit once to whether each training car met the buyer's cutoff.
+    rows = list(range(len(targets)))
+    trees = []
+    for _ in range(100):
+        residuals = [target - estimate for target, estimate in zip(targets, fitted)]
+        tree = grow(rows, residuals, 3)
+        trees.append(tree)
+        for row, values in enumerate(inputs):
+            fitted[row] += learning_rate * predict_tree(tree, values)
+
+    for car in incoming:
+        values = features(car)
+        score = baseline + learning_rate * sum(
+            predict_tree(tree, values) for tree in trees
+        )
+        decisions.append("reject" if score < 0.5 else "accept")
+
+    return {"decisions": decisions}
+
+
+----- blame.py -----
+def blame(train, car, direction):
+    """Rank the car's input features by their association with MPG."""
+    if not train:
+        return {"features": []}
+
+    columns = ("Clndrs", "Volume", "Model", "origin")
+    targets = [row["Mpg+"] for row in train]
+    baseline = sum(targets) / len(targets)
+    minimum_neighbors = max(1, (len(train) + 9) // 10)
+    sign = -1 if direction == "poor" else 1
+    scores = {}
+
+    for column in columns:
+        value = car[column]
+        if value is None:
+            continue
+
+        observed = [
+            (row[column], target)
+            for row, target in zip(train, targets)
+            if row[column] is not None
+        ]
+        if not observed:
+            continue
+
+        if column == "origin":
+            nearby = [target for other, target in observed if other == value]
+        else:
+            # Include all ties at the neighborhood boundary so row order
+            # cannot affect the score.
+            distances = [
+                (abs(other - value), target) for other, target in observed
+            ]
+            neighbor_count = min(minimum_neighbors, len(distances))
+            cutoff = sorted(distance for distance, _ in distances)[
+                neighbor_count - 1
+            ]
+            nearby = [
+                target for distance, target in distances if distance <= cutoff
+            ]
+
+        if not nearby or len(nearby) == len(observed):
+            continue
+
+        # Shrink small groups toward the overall mean.
+        score = sign * (sum(nearby) - len(nearby) * baseline) / (len(nearby) + 5)
+        if score > 1e-12:
+            scores[column] = score
+
+    return {"features": sorted(scores, key=scores.__getitem__, reverse=True)}
+
+
+----- justify.py -----
+def justify(train, car, verdict):
+    """Explain a recommendation using the car's measured goals."""
+    if not train:
+        return {
+            "verdict": "reject",
+            "features": [],
+            "reason": "I would hold off because there are no cars to compare it with.",
+        }
+
+    goals = (
+        ("Lbs-", "weight", "lb", -1),
+        ("Acc+", "acceleration score", "", 1),
+        ("Mpg+", "fuel economy", "MPG", 1),
+    )
+    comparisons = []
+    for column, label, unit, direction in goals:
+        values = [row[column] for row in train]
+        average = sum(values) / len(values)
+        value = car[column]
+        difference = direction * (value - average)
+        if difference == 0:
+            continue
+
+        # Compare goals on the same scale, including departures from a
+        # benchmark where every training car has the same value.
+        span = max(values) - min(values)
+        score = difference / (span or abs(difference))
+        comparisons.append((score, column, label, unit, value, average))
+
+    if not comparisons:
+        return {
+            "verdict": "reject",
+            "features": [],
+            "reason": (
+                "Its weight, acceleration score, and fuel economy all match "
+                "the yard averages, so I would hold off on recommending it."
+            ),
+        }
+
+    total = sum(item[0] for item in comparisons)
+    if total > 1e-12:
+        defended = "accept"
+    elif total < -1e-12:
+        defended = "reject"
+    else:
+        defended = verdict
+
+    sign = 1 if defended == "accept" else -1
+    support = sorted(
+        (item for item in comparisons if sign * item[0] > 0),
+        key=lambda item: abs(item[0]),
+        reverse=True,
+    )
+    details = []
+    for _, _, label, unit, value, average in support:
+        relation = "below" if value < average else "above"
+        suffix = f" {unit}" if unit else ""
+        # Keep enough precision to distinguish values close to the benchmark.
+        benchmark = f"{average:.6g}"
+        if float(benchmark) == float(value):
+            benchmark = str(average)
+        details.append(
+            f"{label} is {value}{suffix}, {relation} the yard average "
+            f"of {benchmark}{suffix}"
+        )
+
+    if len(details) > 1:
+        explanation = "; ".join(details[:-1]) + "; and " + details[-1]
+    else:
+        explanation = details[0]
+    recommendation = (
+        "I would recommend it" if defended == "accept" else "I would pass on it"
+    )
+    return {
+        "verdict": defended,
+        "features": [item[1] for item in support],
+        "reason": f"{recommendation}. Its {explanation}.",
+    }
+
+
+----- choose.py -----
+def choose(train, candidates, budget, objective, oracle):
+    """Prioritize test drives using training data and select by measured goals."""
+    if objective not in ("best", "worst"):
+        raise ValueError("objective must be 'best' or 'worst'")
+    if not candidates or budget < 1:
+        raise ValueError("selection requires a candidate and a positive budget")
+
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    direction = 1 if objective == "best" else -1
+    drive_count = min(budget, len(candidates))
+
+    def goal_scales(rows):
+        scales = []
+        for goal in goals:
+            low = min(row[goal] for row in rows)
+            high = max(row[goal] for row in rows)
+            if high > low:
+                ideal = low if goal.endswith("-") else high
+                scales.append((goal, ideal, high - low))
+        return scales
+
+    def score(row, scales):
+        return sum(
+            ((row[goal] - ideal) / span) ** 2
+            for goal, ideal, span in scales
+        )
+
+    def features(row):
+        numeric = tuple(
+            float("-inf") if row[column] is None else row[column]
+            for column in ("Clndrs", "Volume", "Model")
+        )
+        origin = row["origin"]
+        return numeric + (origin == 1, origin == 2, origin == 3)
+
+    scales = goal_scales(train) if train else []
+    ordered = sorted(candidates, key=lambda row: direction * row["car_id"])
+
+    if scales and drive_count < len(candidates):
+        inputs = [features(row) for row in train]
+        targets = [score(row, scales) for row in train]
+        baseline = sum(targets) / len(targets)
+        fitted = [baseline] * len(train)
+        rows = list(range(len(train)))
+        minimum_leaf = min(5, max(1, len(train) // 15))
+        learning_rate = 0.08
+        trees = []
+
+        def grow(indices, residuals, depth):
+            count = len(indices)
+            total = sum(residuals[index] for index in indices)
+            average = total / count
+            if depth == 0 or count < 2 * minimum_leaf:
+                return average
+
+            best_gain = 1e-12
+            best_split = None
+            for column in range(len(inputs[0])):
+                ranked = sorted(indices, key=lambda index: inputs[index][column])
+                left_total = 0.0
+                for size in range(1, count):
+                    left_index = ranked[size - 1]
+                    left_total += residuals[left_index]
+                    right_size = count - size
+                    if size < minimum_leaf or right_size < minimum_leaf:
+                        continue
+
+                    lower = inputs[left_index][column]
+                    upper = inputs[ranked[size]][column]
+                    if lower == upper:
+                        continue
+
+                    left_mean = left_total / size
+                    right_mean = (total - left_total) / right_size
+                    gain = size * right_size / count * (left_mean - right_mean) ** 2
+                    if gain > best_gain:
+                        cutoff = lower if lower == float("-inf") else (lower + upper) / 2
+                        best_gain = gain
+                        best_split = column, cutoff, ranked, size
+
+            if best_split is None:
+                return average
+
+            column, cutoff, ranked, size = best_split
+            return (
+                column,
+                cutoff,
+                grow(ranked[:size], residuals, depth - 1),
+                grow(ranked[size:], residuals, depth - 1),
+            )
+
+        def predict_tree(tree, values):
+            while isinstance(tree, tuple):
+                column, cutoff, left, right = tree
+                tree = left if values[column] <= cutoff else right
+            return tree
+
+        for _ in range(100):
+            residuals = [target - estimate for target, estimate in zip(targets, fitted)]
+            tree = grow(rows, residuals, 3)
+            trees.append(tree)
+            for index, values in enumerate(inputs):
+                fitted[index] += learning_rate * predict_tree(tree, values)
+
+        def predicted_score(row):
+            values = features(row)
+            return baseline + learning_rate * sum(
+                predict_tree(tree, values) for tree in trees
+            )
+
+        ordered.sort(key=lambda row: direction * predicted_score(row))
+
+    inspected_ids = []
+    measured = []
+    for row in ordered[:drive_count]:
+        car_id = row["car_id"]
+        results = oracle(car_id)
+        inspected_ids.append(car_id)
+        measured.append({goal: results[goal] for goal in goals})
+
+    if not train:
+        scales = goal_scales(measured)
+
+    selected = min(
+        range(drive_count),
+        key=lambda index: (
+            direction * score(measured[index], scales),
+            direction * inspected_ids[index],
+        ),
+    )
+    return {"selected_id": inspected_ids[selected], "inspected_ids": inspected_ids}
+
+
+----- fix.py -----
+from itertools import combinations
+
+
+def fix(train, car, target, allowed_changes):
+    """Find a low-cost change and the closest car that meets the target."""
+    result = {"changes": {}, "alternative_id": None}
+    if not train:
+        return result
+
+    columns = ("Clndrs", "Volume", "Model", "origin")
+
+    def meets_target(row):
+        return all(
+            row[goal] <= threshold if goal.endswith("-")
+            else row[goal] >= threshold
+            for goal, threshold in target.items()
+        )
+
+    def profile(row):
+        return tuple(row[column] for column in columns)
+
+    original = profile(car)
+    observations = [(profile(row), meets_target(row), row["car_id"]) for row in train]
+    successful = [(values, car_id) for values, meets, car_id in observations if meets]
+    if not successful:
+        return result
+
+    spans = tuple(
+        max(values[index] for values, _, _ in observations)
+        - min(values[index] for values, _, _ in observations)
+        for index in range(len(columns))
+    )
+
+    def distance(left, right):
+        # Origin is categorical when comparing cars.
+        total = float(left[3] != right[3])
+        for index in range(3):
+            difference = abs(left[index] - right[index])
+            span = spans[index]
+            total += difference / span if span else float(difference != 0)
+        return total
+
+    result["alternative_id"] = min(
+        successful, key=lambda item: (distance(original, item[0]), item[1])
+    )[1]
+
+    # Try copying any subset of the permitted differences from a car
+    # that meets the target. Each replacement value is observed in train.
+    permitted = [index for index, column in enumerate(columns) if column in allowed_changes]
+    candidates = {}
+    for values, _ in successful:
+        different = [index for index in permitted if values[index] != original[index]]
+        for size in range(1, len(different) + 1):
+            for changed in combinations(different, size):
+                candidate = list(original)
+                cost = 0.0
+                for index in changed:
+                    candidate[index] = values[index]
+                    difference = abs(values[index] - original[index])
+                    span = spans[index]
+                    # A constant column can only be changed to its sole
+                    # observed value. Charge one unit of its weight.
+                    cost += allowed_changes[columns[index]] * (
+                        difference / span if span else 1.0
+                    )
+                candidates[tuple(candidate)] = (cost, size)
+
+    # Count each measured outcome once, including the original car.
+    examples = [(values, meets) for values, meets, _ in observations]
+    if all(car_id != car["car_id"] for _, _, car_id in observations):
+        examples.append((original, meets_target(car)))
+
+    for candidate in sorted(candidates, key=lambda values: (candidates[values], values)):
+        # Require a majority among the closest examples to meet all goals
+        # together. Exact feature matches take precedence over nearby cars.
+        closest = float("inf")
+        votes = 0
+        for values, meets in examples:
+            gap = distance(candidate, values)
+            if gap < closest - 1e-12:
+                closest = gap
+                votes = 0
+            if abs(gap - closest) <= 1e-12:
+                votes += 1 if meets else -1
+        if votes > 0:
+            result["changes"] = {
+                column: value
+                for column, value, old in zip(columns, candidate, original)
+                if value != old
+            }
+            break
+
+    return result
+
+
+Reply with only the complete contents of spot.py, in a single python code block, with no other text.
