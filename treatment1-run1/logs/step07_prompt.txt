@@ -1,0 +1,507 @@
+You are writing step 7 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only choose.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py
+
+This step must answer these customer requests:
+- "Find the best car while test-driving as few cars as possible."
+- "Find the worst car while test-driving as few cars as possible."
+
+Write choose.py defining exactly:
+
+def choose(train, candidates, budget, objective, oracle):
+    """train: cars, all columns known. candidates: cars, features only.
+    objective: "best" or "worst", judged overall on the three goals.
+    oracle(car_id) test-drives one candidate and returns its goal values as a
+    dict, e.g. {"Lbs-": 2130, "Acc+": 16.5, "Mpg+": 30}. Each call uses one
+    of budget test drives; calls beyond budget fail. Return
+    {"selected_id": int, "inspected_ids": [...]}: the candidate you judge
+    best (or worst), which must be one of the cars you test-drove, and
+    every car_id you passed to oracle, in order, with no repeats."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+def remember(train, k=10):
+    """Return the IDs of the k best and k worst cars by overall goal performance."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = (("Lbs-", False), ("Acc+", True), ("Mpg+", True))
+    bounds = []
+    for column, maximize in goals:
+        values = [car[column] for car in train]
+        low, high = min(values), max(values)
+        if low != high:
+            ideal = high if maximize else low
+            bounds.append((column, ideal, high - low))
+
+    def distance(car):
+        # Squared Euclidean distance to the ideal, with each goal on a 0–1 scale.
+        return sum(
+            ((car[column] - ideal) / span) ** 2
+            for column, ideal, span in bounds
+        )
+
+    ranked = sorted(train, key=lambda car: (distance(car), car["car_id"]))
+    return {
+        "best_ids": [car["car_id"] for car in ranked[:k]],
+        "worst_ids": [car["car_id"] for car in reversed(ranked[-k:])],
+    }
+
+
+----- guess.py -----
+def guess(train, test):
+    """Return one predicted MPG per test car, in the same order as test."""
+    if not test:
+        return {"mpg": []}
+    if not train:
+        return {"mpg": [0.0 for _ in test]}
+
+    def features(car):
+        origin = car["origin"]
+        return (
+            car["Clndrs"],
+            car["Volume"],
+            car["Model"],
+            origin == 1,
+            origin == 2,
+            origin == 3,
+        )
+
+    rows = [features(car) for car in train]
+    targets = [car["Mpg+"] for car in train]
+    baseline = sum(targets) / len(targets)
+    low, high = min(targets), max(targets)
+    predictions = [baseline] * len(targets)
+    test_rows = [features(car) for car in test]
+    estimates = [baseline] * len(test_rows)
+    min_leaf = max(1, min(5, len(rows) // 10))
+    learning_rate = 0.06
+    indices = list(range(len(rows)))
+
+    def fit_tree(members, residuals, depth):
+        count = len(members)
+        total = sum(residuals[i] for i in members)
+        mean = total / count
+        if depth == 0 or count < 2 * min_leaf:
+            return mean
+
+        best_score = total * mean
+        best_split = None
+        for column in range(len(rows[0])):
+            ordered = sorted(members, key=lambda i: rows[i][column])
+            left_total = 0.0
+            for cut in range(1, count - min_leaf + 1):
+                left_index = ordered[cut - 1]
+                left_total += residuals[left_index]
+                left_value = rows[left_index][column]
+                right_value = rows[ordered[cut]][column]
+                if cut < min_leaf or left_value == right_value:
+                    continue
+
+                right_total = total - left_total
+                score = left_total ** 2 / cut + right_total ** 2 / (count - cut)
+                if score > best_score + 1e-10:
+                    best_score = score
+                    best_split = (column, (left_value + right_value) / 2, ordered, cut)
+
+        if best_split is None:
+            return mean
+
+        column, threshold, ordered, cut = best_split
+        return (
+            column,
+            threshold,
+            fit_tree(ordered[:cut], residuals, depth - 1),
+            fit_tree(ordered[cut:], residuals, depth - 1),
+        )
+
+    def predict_tree(tree, row):
+        while isinstance(tree, tuple):
+            column, threshold, left, right = tree
+            tree = left if row[column] <= threshold else right
+        return tree
+
+    for _ in range(120):
+        residuals = [target - prediction for target, prediction in zip(targets, predictions)]
+        tree = fit_tree(indices, residuals, depth=3)
+        if not isinstance(tree, tuple):
+            break
+
+        for i, row in enumerate(rows):
+            predictions[i] += learning_rate * predict_tree(tree, row)
+        for i, row in enumerate(test_rows):
+            estimates[i] += learning_rate * predict_tree(tree, row)
+
+    return {"mpg": [float(max(low, min(high, estimate))) for estimate in estimates]}
+
+
+----- certify.py -----
+from itertools import combinations
+from math import comb
+from random import sample
+
+
+def certify(group_a, group_b):
+    """Compare two groups using absolute Cliff's delta and a permutation test."""
+    if not group_a or not group_b:
+        return {"different": False, "effect": 0.0}
+
+    # Use the smaller group to keep each permutation inexpensive.
+    if len(group_a) > len(group_b):
+        group_a, group_b = group_b, group_a
+
+    size_a, size_b = len(group_a), len(group_b)
+    total = size_a + size_b
+    ordered = sorted(
+        [(value, True) for value in group_a]
+        + [(value, False) for value in group_b]
+    )
+
+    # Double the midranks so ties and tail comparisons use exact integers.
+    ranks = []
+    observed_sum = 0
+    start = 0
+    while start < total:
+        end = start + 1
+        while end < total and ordered[end][0] == ordered[start][0]:
+            end += 1
+        rank = start + end + 1
+        ranks.extend([rank] * (end - start))
+        observed_sum += rank * sum(in_group_a for _, in_group_a in ordered[start:end])
+        start = end
+
+    center = size_a * (total + 1)
+    observed = abs(observed_sum - center)
+    effect = observed / (size_a * size_b)
+    if effect < 0.147:
+        return {"different": False, "effect": effect}
+
+    # Require both a non-negligible effect and two-sided significance at 5%.
+    assignments = comb(total, size_a)
+    if assignments <= 20000:
+        extreme = sum(
+            abs(sum(subset) - center) >= observed
+            for subset in combinations(ranks, size_a)
+        )
+        different = 20 * extreme <= assignments
+    else:
+        draws = 9999
+        extreme = sum(
+            abs(sum(sample(ranks, size_a)) - center) >= observed
+            for _ in range(draws)
+        )
+        different = 20 * (extreme + 1) <= draws + 1
+
+    return {"different": different, "effect": effect}
+
+
+----- flow.py -----
+def flow(train, incoming, threshold=30):
+    """Decide whether each arriving car is likely to meet the MPG threshold."""
+    decisions = []
+    if not train:
+        decision = "reject" if 0.0 < threshold else "accept"
+        for _ in incoming:
+            decisions.append(decision)
+        return {"decisions": decisions}
+
+    targets = [float(car["Mpg+"] >= threshold) for car in train]
+    baseline = sum(targets) / len(targets)
+    if baseline == 0.0 or baseline == 1.0:
+        decision = "accept" if baseline == 1.0 else "reject"
+        for _ in incoming:
+            decisions.append(decision)
+        return {"decisions": decisions}
+
+    def features(car):
+        origin = car["origin"]
+        return (
+            car["Clndrs"],
+            car["Volume"],
+            car["Model"],
+            origin == 1,
+            origin == 2,
+            origin == 3,
+        )
+
+    rows = [features(car) for car in train]
+    indices = list(range(len(rows)))
+    min_leaf = max(1, min(5, len(rows) // 10))
+    learning_rate = 0.06
+
+    def fit_tree(members, residuals, depth):
+        count = len(members)
+        total = sum(residuals[i] for i in members)
+        mean = total / count
+        if depth == 0 or count < 2 * min_leaf:
+            return mean
+
+        best_score = total * mean
+        best_split = None
+        for column in range(len(rows[0])):
+            ordered = sorted(members, key=lambda i: rows[i][column])
+            left_total = 0.0
+            for cut in range(1, count - min_leaf + 1):
+                left_index = ordered[cut - 1]
+                left_total += residuals[left_index]
+                left_value = rows[left_index][column]
+                right_value = rows[ordered[cut]][column]
+                if cut < min_leaf or left_value == right_value:
+                    continue
+
+                right_total = total - left_total
+                score = left_total ** 2 / cut + right_total ** 2 / (count - cut)
+                if score > best_score + 1e-10:
+                    best_score = score
+                    best_split = (column, left_value, ordered, cut)
+                    best_split = (column, (left_value + right_value) / 2, ordered, cut)
+
+        if best_split is None:
+            return mean
+
+        column, boundary, ordered, cut = best_split
+        return (
+            column,
+            boundary,
+            fit_tree(ordered[:cut], residuals, depth - 1),
+            fit_tree(ordered[cut:], residuals, depth - 1),
+        )
+
+    def predict_tree(tree, row):
+        while isinstance(tree, tuple):
+            column, boundary, left, right = tree
+            tree = left if row[column] <= boundary else right
+        return tree
+
+    # Fit once to the buyer's pass/fail labels before consuming the stream.
+    estimates = [baseline] * len(rows)
+    trees = []
+    for _ in range(120):
+        residuals = [target - estimate for target, estimate in zip(targets, estimates)]
+        tree = fit_tree(indices, residuals, depth=3)
+        if not isinstance(tree, tuple):
+            break
+        trees.append(tree)
+        for i, row in enumerate(rows):
+            estimates[i] += learning_rate * predict_tree(tree, row)
+
+    for car in incoming:
+        row = features(car)
+        estimate = baseline
+        for tree in trees:
+            estimate += learning_rate * predict_tree(tree, row)
+        decisions.append("accept" if estimate >= 0.5 else "reject")
+
+    return {"decisions": decisions}
+
+
+----- blame.py -----
+from math import fsum
+
+
+def blame(train, car, direction):
+    """Rank input features by how much they push predicted MPG in the given direction."""
+    if not train:
+        return {"features": []}
+
+    columns = ("Clndrs", "Volume", "Model", "origin")
+    category_column = len(columns) - 1
+    rows = [tuple(example[column] for column in columns) for example in train]
+    target_row = tuple(car[column] for column in columns)
+    targets = [example["Mpg+"] for example in train]
+    baseline = fsum(targets) / len(targets)
+    fitted = [baseline] * len(rows)
+    min_leaf = max(1, min(5, len(rows) // 10))
+    learning_rate = 0.06
+
+    def goes_left(column, value, boundary):
+        if column == category_column:
+            return value == boundary
+        return value <= boundary
+
+    def fit_tree(members, residuals, depth):
+        count = len(members)
+        total = fsum(residuals[i] for i in members)
+        mean = total / count
+        if depth == 0 or count < 2 * min_leaf:
+            return mean
+
+        best_gain = 1e-10
+        best_split = None
+        for column in range(category_column):
+            ordered = sorted(members, key=lambda i: rows[i][column])
+            left_total = 0.0
+            for cut in range(1, count - min_leaf + 1):
+                left_index = ordered[cut - 1]
+                left_total += residuals[left_index]
+                left_value = rows[left_index][column]
+                right_value = rows[ordered[cut]][column]
+                if cut < min_leaf or left_value == right_value:
+                    continue
+                difference = left_total / cut - (total - left_total) / (count - cut)
+                gain = difference ** 2 * cut * (count - cut) / count
+                if gain > best_gain:
+                    best_gain = gain
+                    best_split = (
+                        column,
+                        (left_value + right_value) / 2,
+                        ordered[:cut],
+                        ordered[cut:],
+                    )
+
+        groups = {}
+        for i in members:
+            groups.setdefault(rows[i][category_column], []).append(i)
+        for category in sorted(groups):
+            left = groups[category]
+            left_count = len(left)
+            right_count = count - left_count
+            if min(left_count, right_count) < min_leaf:
+                continue
+            left_total = fsum(residuals[i] for i in left)
+            difference = left_total / left_count - (total - left_total) / right_count
+            gain = difference ** 2 * left_count * right_count / count
+            if gain > best_gain:
+                best_gain = gain
+                right = [i for i in members if rows[i][category_column] != category]
+                best_split = (category_column, category, left, right)
+
+        if best_split is None:
+            return mean
+
+        column, boundary, left, right = best_split
+        return (
+            column,
+            boundary,
+            fit_tree(left, residuals, depth - 1),
+            fit_tree(right, residuals, depth - 1),
+        )
+
+    def predict_tree(tree, row):
+        while isinstance(tree, tuple):
+            column, boundary, left, right = tree
+            tree = left if goes_left(column, row[column], boundary) else right
+        return tree
+
+    trees = []
+    members = list(range(len(rows)))
+    for _ in range(120):
+        residuals = [actual - estimate for actual, estimate in zip(targets, fitted)]
+        tree = fit_tree(members, residuals, depth=3)
+        if not isinstance(tree, tuple):
+            break
+        trees.append(tree)
+        for i, row in enumerate(rows):
+            fitted[i] += learning_rate * predict_tree(tree, row)
+
+    if not trees:
+        return {"features": []}
+
+    # For each subset, fix those features to the car's values and average over
+    # training rows for the remaining features. Keep those remaining values together.
+    feature_count = len(columns)
+    subset_count = 1 << feature_count
+    subset_values = []
+    for mask in range(subset_count):
+        fixed = [bool(mask & (1 << i)) for i in range(feature_count)]
+        hybrids = (
+            tuple(target_row[i] if fixed[i] else row[i] for i in range(feature_count))
+            for row in rows
+        )
+        # The constant baseline cancels from every contribution.
+        subset_values.append(
+            learning_rate
+            * fsum(fsum(predict_tree(tree, row) for tree in trees) for row in hybrids)
+            / len(rows)
+        )
+
+    # Exact Shapley weights for subsets of size 0, 1, 2, and 3.
+    weights = (0.25, 1 / 12, 1 / 12, 0.25)
+    subset_sizes = [bin(mask).count("1") for mask in range(subset_count)]
+    sign = -1 if direction == "poor" else 1
+    scores = []
+    for i in range(feature_count):
+        bit = 1 << i
+        contribution = fsum(
+            weights[subset_sizes[mask]] * (subset_values[mask | bit] - subset_values[mask])
+            for mask in range(subset_count)
+            if not mask & bit
+        )
+        scores.append(sign * contribution)
+
+    ranked = sorted(range(feature_count), key=lambda i: (-scores[i], i))
+    return {"features": [columns[i] for i in ranked if scores[i] > 1e-9]}
+
+
+----- justify.py -----
+from math import fsum
+from statistics import median
+
+
+def justify(train, car, verdict):
+    """Explain a recommendation using the car's measured goals."""
+    goals = (
+        ("Lbs-", "Weight", "lighter", "heavier", -1),
+        ("Acc+", "Acceleration score", "higher", "lower", 1),
+        ("Mpg+", "Fuel economy", "higher", "lower", 1),
+    )
+
+    comparisons = []
+    for column, label, better, worse, direction in goals:
+        if not train:
+            break
+        values = [example[column] for example in train]
+        typical = median(values)
+        value = car[column]
+        if value == typical:
+            continue
+
+        # Include the car in the range so an outlier contributes at most one point.
+        span = max(max(values), value) - min(min(values), value)
+        score = direction * (value - typical) / span
+        comparison = better if score > 0 else worse
+        comparisons.append(
+            (column, score, f"{label} is {value}, {comparison} than the training median of {typical}")
+        )
+
+    if not comparisons:
+        if train:
+            reason = "Weight, acceleration score, and fuel economy all match the training medians."
+        else:
+            reason = "There are no training cars to compare with this car."
+        return {"verdict": verdict, "features": [], "reason": reason}
+
+    balance = fsum(score for _, score, _ in comparisons)
+    if balance > 0:
+        verdict = "accept"
+    elif balance < 0:
+        verdict = "reject"
+
+    sign = 1 if verdict == "accept" else -1
+    supporting = sorted(
+        (item for item in comparisons if sign * item[1] > 0),
+        key=lambda item: -abs(item[1]),
+    )
+    return {
+        "verdict": verdict,
+        "features": [column for column, _, _ in supporting],
+        "reason": ". ".join(reason for _, _, reason in supporting) + ".",
+    }
+
+
+Reply with only the complete contents of choose.py, in a single python code block, with no other text.
