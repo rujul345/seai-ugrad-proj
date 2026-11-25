@@ -1,0 +1,312 @@
+You are writing step 5 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only blame.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py
+
+This step must answer these customer requests:
+- "Identify which vehicle characteristics contribute to poor performance or fuel efficiency."
+- "Identify which vehicle characteristics contribute to good performance or fuel efficiency."
+
+Write blame.py defining exactly:
+
+def blame(train, car, direction):
+    """train: cars, all columns known. car: one car, all columns known.
+    direction: "poor" (explain why this car's Mpg is poor) or "good"
+    (explain why it is good). Return {"features": [...]}: the names of the
+    input columns responsible, most responsible first. Never name a goal
+    column or HpX."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+def remember(train, k=10):
+    """Return the IDs of the k best and k worst cars on the three goals."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    bounds = []
+    for goal in goals:
+        values = [car[goal] for car in train]
+        bounds.append((goal, min(values), max(values)))
+
+    def distance_squared(car):
+        # Measure distance from the lightest, quickest, most economical ideal.
+        total = 0.0
+        for goal, low, high in bounds:
+            if high == low:
+                continue
+            gap = car[goal] - low if goal.endswith("-") else high - car[goal]
+            total += (gap / (high - low)) ** 2
+        return total
+
+    ranked = sorted((distance_squared(car), car["car_id"]) for car in train)
+    return {
+        "best_ids": [car_id for _, car_id in ranked[:k]],
+        "worst_ids": [car_id for _, car_id in ranked[::-1][:k]],
+    }
+
+
+----- guess.py -----
+import random
+
+
+def guess(train, test):
+    """Predict one MPG value per test car, in the same order as test."""
+    if not test:
+        return {"mpg": []}
+    if not train:
+        return {"mpg": [0.0 for _ in test]}
+
+    features = ("Clndrs", "Volume", "Model", "origin")
+    origin_index = features.index("origin")
+    rows = [tuple(car[name] for name in features) for car in train]
+    targets = [float(car["Mpg+"]) for car in train]
+    test_rows = [tuple(car[name] for name in features) for car in test]
+    minimum_leaf = 3
+
+    def grow(indices, depth):
+        count = len(indices)
+        total = sum(targets[i] for i in indices)
+        mean = total / count
+        if count < 2 * minimum_leaf or depth == 0:
+            return mean
+
+        best_gain = 0.0
+        best_split = None
+        candidates = random.sample(range(len(features)), 3)
+        for feature in candidates:
+            if feature == origin_index:
+                groups = {}
+                for i in indices:
+                    value = rows[i][feature]
+                    size, subtotal = groups.get(value, (0, 0.0))
+                    groups[value] = (size + 1, subtotal + targets[i])
+                splits = (
+                    (value, size, subtotal)
+                    for value, (size, subtotal) in groups.items()
+                )
+            else:
+                ordered = sorted(indices, key=lambda i: rows[i][feature])
+                splits = []
+                subtotal = 0.0
+                for position, i in enumerate(ordered[:-1], start=1):
+                    subtotal += targets[i]
+                    value = rows[i][feature]
+                    next_value = rows[ordered[position]][feature]
+                    if value < next_value:
+                        splits.append(((value + next_value) / 2, position, subtotal))
+
+            for cutoff, left_count, left_total in splits:
+                right_count = count - left_count
+                if min(left_count, right_count) < minimum_leaf:
+                    continue
+                difference = left_total / left_count - (total - left_total) / right_count
+                gain = left_count * right_count * difference ** 2
+                if gain > best_gain:
+                    best_gain = gain
+                    best_split = (feature, cutoff)
+
+        if best_split is None:
+            return mean
+
+        feature, cutoff = best_split
+        left, right = [], []
+        for i in indices:
+            branch = left if goes_left(rows[i], feature, cutoff) else right
+            branch.append(i)
+        return feature, cutoff, grow(left, depth - 1), grow(right, depth - 1)
+
+    def goes_left(row, feature, cutoff):
+        if feature == origin_index:
+            return row[feature] == cutoff
+        return row[feature] <= cutoff
+
+    def predict(tree, row):
+        while isinstance(tree, tuple):
+            feature, cutoff, left, right = tree
+            tree = left if goes_left(row, feature, cutoff) else right
+        return tree
+
+    population = range(len(rows))
+    sample_size = max(1, round(0.85 * len(rows)))
+    forest = [grow(random.sample(population, sample_size), 10) for _ in range(96)]
+    return {
+        "mpg": [sum(predict(tree, row) for tree in forest) / len(forest) for row in test_rows]
+    }
+
+
+----- certify.py -----
+import itertools
+import math
+import random
+
+
+def certify(group_a, group_b):
+    """Compare two groups using absolute Cliff's delta and a permutation test."""
+    if not group_a or not group_b:
+        return {"different": False, "effect": 0.0}
+
+    if len(group_a) > len(group_b):
+        group_a, group_b = group_b, group_a
+
+    size_a = len(group_a)
+    size_b = len(group_b)
+    pooled = group_a + group_b
+    order = sorted(range(len(pooled)), key=pooled.__getitem__)
+
+    # Use doubled midranks so ties and permutation comparisons stay exact.
+    ranks = [0] * len(pooled)
+    start = 0
+    while start < len(order):
+        end = start + 1
+        while end < len(order) and pooled[order[end]] == pooled[order[start]]:
+            end += 1
+        for position in range(start, end):
+            ranks[order[position]] = start + end + 1
+        start = end
+
+    center = size_a * (len(pooled) + 1)
+    observed = abs(sum(ranks[:size_a]) - center)
+    effect = observed / (size_a * size_b)
+    if effect < 0.147:
+        return {"different": False, "effect": effect}
+
+    # Test both directions by comparing absolute deviations under relabeling.
+    assignments = math.comb(len(pooled), size_a)
+    if assignments <= 10000:
+        extreme = sum(
+            abs(sum(sample) - center) >= observed
+            for sample in itertools.combinations(ranks, size_a)
+        )
+        p_value = extreme / assignments
+    else:
+        draws = 4999
+        extreme = sum(
+            abs(sum(random.sample(ranks, size_a)) - center) >= observed
+            for _ in range(draws)
+        )
+        p_value = (extreme + 1) / (draws + 1)
+
+    return {"different": p_value <= 0.05, "effect": effect}
+
+
+----- flow.py -----
+import random
+
+
+def flow(train, incoming, threshold=30):
+    """Decide whether each arriving car is likely to meet the MPG threshold."""
+    features = ("Clndrs", "Volume", "Model", "origin")
+    origin_index = len(features) - 1
+    rows = [tuple(car[name] for name in features) for car in train]
+    labels = [car["Mpg+"] >= threshold for car in train]
+    minimum_leaf = 3
+    tree_count = 96
+
+    def goes_left(row, feature, cutoff):
+        if feature == origin_index:
+            return row[feature] == cutoff
+        return row[feature] <= cutoff
+
+    def grow(indices, depth):
+        count = len(indices)
+        positives = sum(labels[i] for i in indices)
+        probability = positives / count
+        if (
+            depth == 0
+            or count < 2 * minimum_leaf
+            or positives in (0, count)
+        ):
+            return probability
+
+        best_gain = 0.0
+        best_split = None
+        for feature in random.sample(range(len(features)), 3):
+            if feature == origin_index:
+                groups = {}
+                for i in indices:
+                    value = rows[i][feature]
+                    size, subtotal = groups.get(value, (0, 0))
+                    groups[value] = size + 1, subtotal + labels[i]
+                splits = [
+                    (value, size, subtotal)
+                    for value, (size, subtotal) in groups.items()
+                ]
+            else:
+                ordered = sorted(indices, key=lambda i: rows[i][feature])
+                splits = []
+                subtotal = 0
+                for size, i in enumerate(ordered[:-1], start=1):
+                    subtotal += labels[i]
+                    value = rows[i][feature]
+                    next_value = rows[ordered[size]][feature]
+                    if value < next_value:
+                        splits.append(((value + next_value) / 2, size, subtotal))
+
+            for cutoff, left_count, left_positives in splits:
+                right_count = count - left_count
+                if min(left_count, right_count) < minimum_leaf:
+                    continue
+                difference = (
+                    left_positives / left_count
+                    - (positives - left_positives) / right_count
+                )
+                gain = left_count * right_count * difference ** 2
+                if gain > best_gain:
+                    best_gain = gain
+                    best_split = feature, cutoff
+
+        if best_split is None:
+            return probability
+
+        feature, cutoff = best_split
+        left, right = [], []
+        for i in indices:
+            branch = left if goes_left(rows[i], feature, cutoff) else right
+            branch.append(i)
+        return feature, cutoff, grow(left, depth - 1), grow(right, depth - 1)
+
+    def predict(tree, row):
+        while isinstance(tree, tuple):
+            feature, cutoff, left, right = tree
+            tree = left if goes_left(row, feature, cutoff) else right
+        return tree
+
+    if not rows:
+        decision = "accept" if 0.0 >= threshold else "reject"
+        return {"decisions": [decision for _ in incoming]}
+
+    if all(label == labels[0] for label in labels):
+        decision = "accept" if labels[0] else "reject"
+        return {"decisions": [decision for _ in incoming]}
+
+    population = range(len(rows))
+    sample_size = max(1, round(0.85 * len(rows)))
+    forest = [
+        grow(random.sample(population, sample_size), 10)
+        for _ in range(tree_count)
+    ]
+
+    decisions = []
+    for car in incoming:
+        row = tuple(car[name] for name in features)
+        probability = sum(predict(tree, row) for tree in forest) / tree_count
+        decisions.append("accept" if probability >= 0.5 else "reject")
+    return {"decisions": decisions}
+
+
+Reply with only the complete contents of blame.py, in a single python code block, with no other text.
