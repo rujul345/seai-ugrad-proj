@@ -30,6 +30,11 @@ def load_split(trial):
     train = auto.loc[train_ids].copy()
     test = auto.loc[test_ids].copy()
 
+    assert len(train) == 318
+    assert len(test) == 80
+
+    assert set(train["car_id"]).isdisjoint(set(test["car_id"]))
+
     return train, test
 
 
