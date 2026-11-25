@@ -1,0 +1,633 @@
+You are writing step 9 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only spot.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py
+
+This step must answer these customer requests:
+- "Identify unusual vehicle measurements that may indicate incorrect data."
+- "Identify cars with suspicious fuel-efficiency claims."
+
+Write spot.py defining exactly:
+
+def spot(train, test):
+    """train: cars, all columns known. test: cars with all columns present,
+    some of which may hold corrupted values (typos) or suspicious Mpg
+    claims. Return {"scores": [...], "flags": [...]}: one float per test
+    car (higher = more suspicious) and one bool per test car (True =
+    suspicious), both in the same order as test."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+def remember(train, k=10):
+    """Return the IDs of the k best and k worst cars on the three goals."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    bounds = []
+    for goal in goals:
+        values = [car[goal] for car in train]
+        bounds.append((goal, min(values), max(values)))
+
+    def distance_squared(car):
+        # Measure distance from the lightest, quickest, most economical ideal.
+        total = 0.0
+        for goal, low, high in bounds:
+            if high == low:
+                continue
+            gap = car[goal] - low if goal.endswith("-") else high - car[goal]
+            total += (gap / (high - low)) ** 2
+        return total
+
+    ranked = sorted((distance_squared(car), car["car_id"]) for car in train)
+    return {
+        "best_ids": [car_id for _, car_id in ranked[:k]],
+        "worst_ids": [car_id for _, car_id in ranked[::-1][:k]],
+    }
+
+
+----- guess.py -----
+import random
+
+
+def guess(train, test):
+    """Predict one MPG value per test car, in the same order as test."""
+    if not test:
+        return {"mpg": []}
+    if not train:
+        return {"mpg": [0.0 for _ in test]}
+
+    features = ("Clndrs", "Volume", "Model", "origin")
+    origin_index = features.index("origin")
+    rows = [tuple(car[name] for name in features) for car in train]
+    targets = [float(car["Mpg+"]) for car in train]
+    test_rows = [tuple(car[name] for name in features) for car in test]
+    minimum_leaf = 3
+
+    def grow(indices, depth):
+        count = len(indices)
+        total = sum(targets[i] for i in indices)
+        mean = total / count
+        if count < 2 * minimum_leaf or depth == 0:
+            return mean
+
+        best_gain = 0.0
+        best_split = None
+        candidates = random.sample(range(len(features)), 3)
+        for feature in candidates:
+            if feature == origin_index:
+                groups = {}
+                for i in indices:
+                    value = rows[i][feature]
+                    size, subtotal = groups.get(value, (0, 0.0))
+                    groups[value] = (size + 1, subtotal + targets[i])
+                splits = (
+                    (value, size, subtotal)
+                    for value, (size, subtotal) in groups.items()
+                )
+            else:
+                ordered = sorted(indices, key=lambda i: rows[i][feature])
+                splits = []
+                subtotal = 0.0
+                for position, i in enumerate(ordered[:-1], start=1):
+                    subtotal += targets[i]
+                    value = rows[i][feature]
+                    next_value = rows[ordered[position]][feature]
+                    if value < next_value:
+                        splits.append(((value + next_value) / 2, position, subtotal))
+
+            for cutoff, left_count, left_total in splits:
+                right_count = count - left_count
+                if min(left_count, right_count) < minimum_leaf:
+                    continue
+                difference = left_total / left_count - (total - left_total) / right_count
+                gain = left_count * right_count * difference ** 2
+                if gain > best_gain:
+                    best_gain = gain
+                    best_split = (feature, cutoff)
+
+        if best_split is None:
+            return mean
+
+        feature, cutoff = best_split
+        left, right = [], []
+        for i in indices:
+            branch = left if goes_left(rows[i], feature, cutoff) else right
+            branch.append(i)
+        return feature, cutoff, grow(left, depth - 1), grow(right, depth - 1)
+
+    def goes_left(row, feature, cutoff):
+        if feature == origin_index:
+            return row[feature] == cutoff
+        return row[feature] <= cutoff
+
+    def predict(tree, row):
+        while isinstance(tree, tuple):
+            feature, cutoff, left, right = tree
+            tree = left if goes_left(row, feature, cutoff) else right
+        return tree
+
+    population = range(len(rows))
+    sample_size = max(1, round(0.85 * len(rows)))
+    forest = [grow(random.sample(population, sample_size), 10) for _ in range(96)]
+    return {
+        "mpg": [sum(predict(tree, row) for tree in forest) / len(forest) for row in test_rows]
+    }
+
+
+----- certify.py -----
+import itertools
+import math
+import random
+
+
+def certify(group_a, group_b):
+    """Compare two groups using absolute Cliff's delta and a permutation test."""
+    if not group_a or not group_b:
+        return {"different": False, "effect": 0.0}
+
+    if len(group_a) > len(group_b):
+        group_a, group_b = group_b, group_a
+
+    size_a = len(group_a)
+    size_b = len(group_b)
+    pooled = group_a + group_b
+    order = sorted(range(len(pooled)), key=pooled.__getitem__)
+
+    # Use doubled midranks so ties and permutation comparisons stay exact.
+    ranks = [0] * len(pooled)
+    start = 0
+    while start < len(order):
+        end = start + 1
+        while end < len(order) and pooled[order[end]] == pooled[order[start]]:
+            end += 1
+        for position in range(start, end):
+            ranks[order[position]] = start + end + 1
+        start = end
+
+    center = size_a * (len(pooled) + 1)
+    observed = abs(sum(ranks[:size_a]) - center)
+    effect = observed / (size_a * size_b)
+    if effect < 0.147:
+        return {"different": False, "effect": effect}
+
+    # Test both directions by comparing absolute deviations under relabeling.
+    assignments = math.comb(len(pooled), size_a)
+    if assignments <= 10000:
+        extreme = sum(
+            abs(sum(sample) - center) >= observed
+            for sample in itertools.combinations(ranks, size_a)
+        )
+        p_value = extreme / assignments
+    else:
+        draws = 4999
+        extreme = sum(
+            abs(sum(random.sample(ranks, size_a)) - center) >= observed
+            for _ in range(draws)
+        )
+        p_value = (extreme + 1) / (draws + 1)
+
+    return {"different": p_value <= 0.05, "effect": effect}
+
+
+----- flow.py -----
+import random
+
+
+def flow(train, incoming, threshold=30):
+    """Decide whether each arriving car is likely to meet the MPG threshold."""
+    features = ("Clndrs", "Volume", "Model", "origin")
+    origin_index = len(features) - 1
+    rows = [tuple(car[name] for name in features) for car in train]
+    labels = [car["Mpg+"] >= threshold for car in train]
+    minimum_leaf = 3
+    tree_count = 96
+
+    def goes_left(row, feature, cutoff):
+        if feature == origin_index:
+            return row[feature] == cutoff
+        return row[feature] <= cutoff
+
+    def grow(indices, depth):
+        count = len(indices)
+        positives = sum(labels[i] for i in indices)
+        probability = positives / count
+        if (
+            depth == 0
+            or count < 2 * minimum_leaf
+            or positives in (0, count)
+        ):
+            return probability
+
+        best_gain = 0.0
+        best_split = None
+        for feature in random.sample(range(len(features)), 3):
+            if feature == origin_index:
+                groups = {}
+                for i in indices:
+                    value = rows[i][feature]
+                    size, subtotal = groups.get(value, (0, 0))
+                    groups[value] = size + 1, subtotal + labels[i]
+                splits = [
+                    (value, size, subtotal)
+                    for value, (size, subtotal) in groups.items()
+                ]
+            else:
+                ordered = sorted(indices, key=lambda i: rows[i][feature])
+                splits = []
+                subtotal = 0
+                for size, i in enumerate(ordered[:-1], start=1):
+                    subtotal += labels[i]
+                    value = rows[i][feature]
+                    next_value = rows[ordered[size]][feature]
+                    if value < next_value:
+                        splits.append(((value + next_value) / 2, size, subtotal))
+
+            for cutoff, left_count, left_positives in splits:
+                right_count = count - left_count
+                if min(left_count, right_count) < minimum_leaf:
+                    continue
+                difference = (
+                    left_positives / left_count
+                    - (positives - left_positives) / right_count
+                )
+                gain = left_count * right_count * difference ** 2
+                if gain > best_gain:
+                    best_gain = gain
+                    best_split = feature, cutoff
+
+        if best_split is None:
+            return probability
+
+        feature, cutoff = best_split
+        left, right = [], []
+        for i in indices:
+            branch = left if goes_left(rows[i], feature, cutoff) else right
+            branch.append(i)
+        return feature, cutoff, grow(left, depth - 1), grow(right, depth - 1)
+
+    def predict(tree, row):
+        while isinstance(tree, tuple):
+            feature, cutoff, left, right = tree
+            tree = left if goes_left(row, feature, cutoff) else right
+        return tree
+
+    if not rows:
+        decision = "accept" if 0.0 >= threshold else "reject"
+        return {"decisions": [decision for _ in incoming]}
+
+    if all(label == labels[0] for label in labels):
+        decision = "accept" if labels[0] else "reject"
+        return {"decisions": [decision for _ in incoming]}
+
+    population = range(len(rows))
+    sample_size = max(1, round(0.85 * len(rows)))
+    forest = [
+        grow(random.sample(population, sample_size), 10)
+        for _ in range(tree_count)
+    ]
+
+    decisions = []
+    for car in incoming:
+        row = tuple(car[name] for name in features)
+        probability = sum(predict(tree, row) for tree in forest) / tree_count
+        decisions.append("accept" if probability >= 0.5 else "reject")
+    return {"decisions": decisions}
+
+
+----- blame.py -----
+import math
+
+
+def blame(train, car, direction):
+    """Rank the input features that push this car's estimated MPG in direction."""
+    if not train:
+        return {"features": []}
+
+    features = ("Clndrs", "Volume", "Model", "origin")
+    feature_count = len(features)
+    subset_count = 1 << feature_count
+
+    # Scale numeric distances by the spread of each feature in training.
+    scales = {}
+    for name in features[:-1]:
+        mean = math.fsum(row[name] for row in train) / len(train)
+        variance = math.fsum((row[name] - mean) ** 2 for row in train) / len(train)
+        scales[name] = 0.5 * math.sqrt(variance)
+
+    totals = [0.0] * subset_count
+    weights = [0.0] * subset_count
+    baseline = math.fsum(row["Mpg+"] for row in train) / len(train)
+
+    # Estimate MPG for each subset by weighting cars by how closely they
+    # match the query on the features in that subset.
+    for row in train:
+        similarities = []
+        for name in features:
+            if name == "origin":
+                similarity = 1.0 if row[name] == car[name] else 0.1
+            elif scales[name] == 0:
+                similarity = 1.0
+            else:
+                distance = abs(row[name] - car[name]) / scales[name]
+                similarity = math.exp(-0.5 * min(distance, 12.0) ** 2)
+            similarities.append(similarity)
+
+        subset_weights = [1.0] * subset_count
+        for mask in range(1, subset_count):
+            bit = mask & -mask
+            index = bit.bit_length() - 1
+            weight = subset_weights[mask ^ bit] * similarities[index]
+            subset_weights[mask] = weight
+            weights[mask] += weight
+            totals[mask] += weight * (row["Mpg+"] - baseline)
+
+    estimates = [0.0] + [
+        totals[mask] / weights[mask] for mask in range(1, subset_count)
+    ]
+
+    # Average each feature's marginal effect over all feature orderings.
+    subset_factors = [
+        1.0 / (feature_count * math.comb(feature_count - 1, size))
+        for size in range(feature_count)
+    ]
+    sign = -1.0 if direction == "poor" else 1.0
+    scores = []
+    for index in range(feature_count):
+        bit = 1 << index
+        contribution = math.fsum(
+            subset_factors[bin(mask).count("1")]
+            * (estimates[mask | bit] - estimates[mask])
+            for mask in range(subset_count)
+            if not mask & bit
+        )
+        scores.append(sign * contribution)
+
+    ranked = sorted(range(feature_count), key=lambda index: -scores[index])
+    return {"features": [features[index] for index in ranked if scores[index] > 1e-9]}
+
+
+----- justify.py -----
+from math import fsum, isclose
+from statistics import median
+
+
+def justify(train, car, verdict):
+    """Explain a verdict using the car's measured goals and training medians."""
+    if not train:
+        return {
+            "verdict": verdict,
+            "features": [],
+            "reason": "There are no comparison cars to support a verdict.",
+        }
+
+    goals = (
+        ("Lbs-", "weight", True),
+        ("Acc+", "acceleration figure", False),
+        ("Mpg+", "fuel economy", False),
+    )
+    comparisons = []
+    for column, label, minimize in goals:
+        values = [row[column] for row in train]
+        reference = median(values)
+        value = car[column]
+        if value == reference:
+            continue
+
+        low = min(value, min(values))
+        high = max(value, max(values))
+        ideal = low if minimize else high
+        span = high - low
+        car_gap = abs(value - ideal) / span
+        reference_gap = abs(reference - ideal) / span
+        advantage = reference_gap ** 2 - car_gap ** 2
+        relation = "below" if value < reference else "above"
+        detail = f"{label} is {value:g}, {relation} the yard median of {reference:g}"
+        comparisons.append((advantage, column, detail))
+
+    if not comparisons:
+        return {
+            "verdict": verdict,
+            "features": [],
+            "reason": "The car matches the yard median on all three goals.",
+        }
+
+    favorable = fsum(score for score, _, _ in comparisons if score > 0)
+    unfavorable = fsum(-score for score, _, _ in comparisons if score < 0)
+    if isclose(favorable, unfavorable, rel_tol=1e-12):
+        defended = verdict
+    else:
+        defended = "accept" if favorable > unfavorable else "reject"
+
+    direction = 1 if defended == "accept" else -1
+    supporting = sorted(
+        (entry for entry in comparisons if direction * entry[0] > 0),
+        key=lambda entry: -abs(entry[0]),
+    )
+    details = [detail for _, _, detail in supporting]
+    if len(details) == 1:
+        evidence = details[0]
+    else:
+        evidence = ", ".join(details[:-1]) + ", and " + details[-1]
+
+    action = "Recommending" if defended == "accept" else "Passing on"
+    return {
+        "verdict": defended,
+        "features": [column for _, column, _ in supporting],
+        "reason": f"{action} this car is supported by its measured results. Its {evidence}.",
+    }
+
+
+----- choose.py -----
+from math import exp, sqrt
+
+
+def choose(train, candidates, budget, objective, oracle):
+    """Find an extreme car using at most budget test drives."""
+    if not candidates or budget <= 0:
+        raise ValueError("Choosing a car requires a candidate and a test drive.")
+    if objective not in ("best", "worst"):
+        raise ValueError("objective must be 'best' or 'worst'")
+
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    direction = 1 if objective == "best" else -1
+
+    def goal_bounds(cars):
+        bounds = []
+        for goal in goals:
+            values = [car[goal] for car in cars]
+            low, high = min(values), max(values)
+            if high > low:
+                bounds.append((goal, low, high))
+        return bounds
+
+    def loss(car, bounds):
+        total = 0.0
+        for goal, low, high in bounds:
+            gap = car[goal] - low if goal == "Lbs-" else high - car[goal]
+            total += (max(0.0, gap) / (high - low)) ** 2
+        return direction * total
+
+    def similarity(first, second):
+        cylinders = (first["Clndrs"] - second["Clndrs"]) / 2.0
+        volume = (first["Volume"] - second["Volume"]) / 45.0
+        year = (first["Model"] - second["Model"]) / 3.0
+        origin_penalty = 1.5 if first["origin"] != second["origin"] else 0.0
+        distance = cylinders ** 2 + volume ** 2 + year ** 2 + origin_penalty
+        return exp(-0.5 * distance)
+
+    pending = {car["car_id"]: car for car in candidates}
+    inspected = {}
+    training_bounds = goal_bounds(train) if train else []
+    training_losses = [loss(car, training_bounds) for car in train]
+    training_weights = {
+        car_id: [similarity(car, example) for example in train]
+        for car_id, car in pending.items()
+    }
+
+    for _ in range(min(budget, len(pending))):
+        bounds = training_bounds if train else (
+            goal_bounds(list(inspected.values())) if inspected else []
+        )
+        observed_losses = {
+            car_id: loss(goals_seen, bounds)
+            for car_id, goals_seen in inspected.items()
+        }
+        examples = training_losses + list(observed_losses.values())
+        baseline = sum(examples) / len(examples) if examples else 0.0
+        spread = (
+            sqrt(sum((value - baseline) ** 2 for value in examples) / len(examples))
+            if examples else 0.0
+        )
+
+        def priority(car_id):
+            car = pending[car_id]
+            weights = training_weights[car_id]
+            support = sum(weights)
+            total = sum(weight * value for weight, value in zip(weights, training_losses))
+            for inspected_id, observed_loss in observed_losses.items():
+                weight = 2.0 * similarity(car, candidate_by_id[inspected_id])
+                support += weight
+                total += weight * observed_loss
+
+            estimate = (total + 0.5 * baseline) / (support + 0.5)
+            exploration = 0.4 * spread / sqrt(1.0 + support)
+            return (
+                estimate - exploration,
+                direction * car["Volume"],
+                -direction * car["Model"],
+                car_id,
+            )
+
+        candidate_by_id = {car["car_id"]: car for car in candidates}
+        car_id = min(pending, key=priority)
+        inspected[car_id] = oracle(car_id)
+        del pending[car_id]
+
+        if objective == "best" and len(training_bounds) == len(goals):
+            if loss(inspected[car_id], training_bounds) == 0.0:
+                break
+
+    final_bounds = training_bounds if train else goal_bounds(list(inspected.values()))
+    selected_id = min(inspected, key=lambda car_id: (loss(inspected[car_id], final_bounds), car_id))
+    return {"selected_id": selected_id, "inspected_ids": list(inspected)}
+
+
+----- fix.py -----
+from math import fsum
+
+
+def fix(train, car, target, allowed_changes):
+    """Find a low-cost change supported by nearby cars and a measured alternative."""
+    features = ("Clndrs", "Volume", "Model", "origin")
+    result = {"changes": {}, "alternative_id": None}
+    if not train:
+        return result
+
+    def meets_target(row):
+        return all(
+            row[goal] <= threshold if goal.endswith("-") else row[goal] >= threshold
+            for goal, threshold in target.items()
+        )
+
+    rows = [
+        (tuple(row[name] for name in features), meets_target(row), row["car_id"])
+        for row in train
+    ]
+    passing = [(values, car_id) for values, meets, car_id in rows if meets]
+    if not passing:
+        return result
+
+    original = tuple(car[name] for name in features)
+    spans = []
+    for index in range(len(features)):
+        values = [row[index] for row, _, _ in rows]
+        spans.append(max(values) - min(values))
+
+    def distance(first, second):
+        return fsum(
+            abs(first[index] - second[index]) / spans[index]
+            for index in range(len(features) - 1)
+            if spans[index]
+        ) + (first[-1] != second[-1])
+
+    result["alternative_id"] = min(
+        passing, key=lambda entry: (distance(original, entry[0]), entry[1])
+    )[1]
+
+    # Try every subset of the allowed differences found on each passing car.
+    candidates = set()
+    for values, _ in passing:
+        variants = [original]
+        for index, name in enumerate(features):
+            if name in allowed_changes and values[index] != original[index]:
+                variants += [
+                    variant[:index] + (values[index],) + variant[index + 1:]
+                    for variant in variants
+                ]
+        candidates.update(variants[1:])
+
+    def change_rank(values):
+        changed = [
+            index for index in range(len(features))
+            if values[index] != original[index]
+        ]
+        cost = fsum(
+            allowed_changes[features[index]]
+            * abs(values[index] - original[index])
+            / (spans[index] or 1)
+            for index in changed
+        )
+        return cost, len(changed), values
+
+    failing = [values for values, meets, _ in rows if not meets]
+    for values in sorted(candidates, key=change_rank):
+        # Require the nearest passing example to be closer than any failure.
+        nearest_passing = min(distance(values, row) for row, _ in passing)
+        if any(distance(values, row) <= nearest_passing for row in failing):
+            continue
+        result["changes"] = {
+            name: values[index]
+            for index, name in enumerate(features)
+            if values[index] != original[index]
+        }
+        break
+
+    return result
+
+
+Reply with only the complete contents of spot.py, in a single python code block, with no other text.
