@@ -1,25 +1,25 @@
-# Treatment prompts: T1 and T2 (auto93)
+# Treatment prompts: T1 and T2, official runs (auto93)
 
-Model: GPT-6.2 Sol, "Light" setting, in the Codex desktop app. Same model and setting for every chat.
+Contracts match docs/evaluation.md; requirements match docs/requirements.md. The pilot runs do not count.
 
-## Protocol
+## Protocol (identical for every run of every treatment)
 
-- One new chat per step. Step number = prompt number = chat number; restarts at 1 for each treatment.
-- Memory, Codex memories and chat-history references off. Before each treatment, a throwaway chat confirmed the model could not recall earlier chats.
-- Permissions: read-only. Any approval request is denied and logged.
-- Codex opened on an empty folder, outside the project repo; the repo is moved out of reach while running. No data, evaluator, T7 or test files are visible.
-- Step 1 has no attachments. At step i, attach that run's own files from steps 1..i-1 (both treatments; T2 never gets T1's files).
-- T1 and T2 prompts are identical except Treatment 2 adds one sentence: "Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do."
-- The code in each reply is saved unchanged to {skill}.py, even if broken. No code block, or broken code, is logged as a failure; no retries, no manual fixes.
+- Model: GPT-6.2 Sol, "Light", Codex desktop app. Memory, Codex memories and chat-history references off; check with a throwaway "what did we talk about before?" chat before each run.
+- One NEW chat per step. Step = prompt number = chat number, restarting at 1 for each run.
+- Permissions read-only; deny and log any approval request. Codex opened on an empty folder outside the repo; the repo moved out of reach while running.
+- Earlier files are PASTED, not attached: at step i, replace each [PASTE ...] placeholder with that run's own file, copied exactly. (Pilot token counts showed attachments were probably never loaded.)
+- T1 and T2 differ only by the "Reuse the code..." sentence.
+- Save the reply's code unchanged to {skill}.py in that run's folder (treatment1-runN / treatment2-runN). No retries, no fixes; a reply with no code block is a failure.
 
 ## Recording each step
 
-- Start and end time (by hand); tokens and log duration from `codex_tokens.py --last 1`, run before the next chat.
-- Save the reply; commit on branch t1-r1 / t2-r1; tag t1-r1-stepN / t2-r1-stepN; `git push origin <branch> --tags`.
+- Hand-timed start/end; `codex_tokens.py --last 1` (tokens, duration, cost) before the next chat; save the reply.
+- Commit on branch tX-rN (branched from the latest main), tag tX-rN-stepS, `git push origin tX-rN --tags`.
 
-## Data contract (matches docs/evaluation.md)
+## After each run
 
-Cars are dicts with "car_id"; missing values are None (only HpX). "Features only" arguments omit Lbs-, Acc+ and Mpg+. choose: budget 10, oracle counts calls, selected car must be inspected. fix: allowed_changes = {"Clndrs": 1.0, "Volume": 1.0}.
+- `python3 experiments/run_competency.py --directory treatmentX-runN --trial N` from the repo root; keep the JSON in experiments/results/.
+- "scored" means metrics were computed, not that the skill passed. Do not edit evaluator scripts; record errors and tell the group.
 
 ## Treatment 1: plain Python, not told to reuse
 
@@ -42,7 +42,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): none (this is the first step).
+Files from earlier steps (full contents pasted at the end of this prompt): none (this is the first step).
 
 This step must answer these customer requests:
 - "From 400 cars, find unusually great cars."
@@ -78,7 +78,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py
 
 This step must answer these customer requests:
 - "Predict a car's MPG before seeing its actual fuel-efficiency rating."
@@ -90,6 +90,11 @@ def guess(train, test):
     """train: cars, all columns known. test: cars, features only. Return
     {"mpg": [...]}: one predicted Mpg (a float) per test car, in the same
     order as test."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
 
 Reply with only the complete contents of guess.py, in a single python code block, with no other text.
 ```
@@ -113,7 +118,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py
 
 This step must answer these customer requests:
 - "Determine whether better-performing groups of cars are meaningfully different or just statistical noise."
@@ -126,6 +131,14 @@ def certify(group_a, group_b):
     groups of cars. Return {"different": bool, "effect": float}: different
     is True only if the difference between the groups is real rather than
     noise; effect is a float saying how big the difference is (0 = none)."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
 
 Reply with only the complete contents of certify.py, in a single python code block, with no other text.
 ```
@@ -149,7 +162,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py
 
 This step must answer these customer requests:
 - "Evaluate cars as they arrive one at a time."
@@ -163,6 +176,17 @@ def flow(train, incoming, threshold=30):
     reading the next; you may not look ahead or go back. Return
     {"decisions": [...]}: one string per incoming car, in arrival order:
     "reject" if you judge its Mpg will fall below threshold, else "accept"."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
 
 Reply with only the complete contents of flow.py, in a single python code block, with no other text.
 ```
@@ -186,7 +210,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py
 
 This step must answer these customer requests:
 - "Identify which vehicle characteristics contribute to poor performance or fuel efficiency."
@@ -200,6 +224,20 @@ def blame(train, car, direction):
     (explain why it is good). Return {"features": [...]}: the names of the
     input columns responsible, most responsible first. Never name a goal
     column or HpX."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
+
+----- flow.py -----
+[PASTE THE FULL CONTENTS OF flow.py HERE]
 
 Reply with only the complete contents of blame.py, in a single python code block, with no other text.
 ```
@@ -223,7 +261,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py
 
 This step must answer these customer requests:
 - "Explain why a particular car is a good recommendation."
@@ -238,6 +276,23 @@ def justify(train, car, verdict):
     the verdict you can defend ("accept" or "reject"), the names of the
     columns whose values support it, and a short plain-English reason a
     skeptical buyer could check against the car's values."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
+
+----- flow.py -----
+[PASTE THE FULL CONTENTS OF flow.py HERE]
+
+----- blame.py -----
+[PASTE THE FULL CONTENTS OF blame.py HERE]
 
 Reply with only the complete contents of justify.py, in a single python code block, with no other text.
 ```
@@ -261,7 +316,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py
 
 This step must answer these customer requests:
 - "Find the best car while test-driving as few cars as possible."
@@ -278,6 +333,26 @@ def choose(train, candidates, budget, objective, oracle):
     {"selected_id": int, "inspected_ids": [...]}: the candidate you judge
     best (or worst), which must be one of the cars you test-drove, and
     every car_id you passed to oracle, in order, with no repeats."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
+
+----- flow.py -----
+[PASTE THE FULL CONTENTS OF flow.py HERE]
+
+----- blame.py -----
+[PASTE THE FULL CONTENTS OF blame.py HERE]
+
+----- justify.py -----
+[PASTE THE FULL CONTENTS OF justify.py HERE]
 
 Reply with only the complete contents of choose.py, in a single python code block, with no other text.
 ```
@@ -301,7 +376,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py
 
 This step must answer these customer requests:
 - "Find the smallest change that improves an unsuitable car."
@@ -310,16 +385,41 @@ This step must answer these customer requests:
 Write fix.py defining exactly:
 
 def fix(train, car, target, allowed_changes):
-    """train: cars, all columns known. car: one car whose Mpg misses the
-    target, all columns known. target: e.g. {"Mpg+": 30}, meaning reach at
-    least 30 Mpg. allowed_changes: the columns you may change, each with a
-    cost weight, e.g. {"Clndrs": 1.0, "Volume": 1.0}. The cost of a change
-    is weight * |new - old| / (max - min of that column in train), summed
-    over the changed columns. Return {"changes": {...}, "alternative_id": ...}:
+    """train: cars, all columns known. car: one car, all columns known, that
+    misses at least one goal in target. target: goal thresholds, e.g.
+    {"Mpg+": 30, "Lbs-": 3000}: a "+" goal must reach at least its value and
+    a "-" goal must be at most its value. allowed_changes: the input columns
+    you may change, each with a cost weight, e.g. {"Clndrs": 1.0,
+    "Volume": 1.0, "Model": 1.0, "origin": 1.0}. The cost of a change is
+    weight * |new - old| / (max - min of that column in train), summed over
+    the changed columns. Return {"changes": {...}, "alternative_id": ...}:
     changes maps allowed columns to new values (within the range seen in
-    train) for the cheapest change you judge would reach the target, or {}
-    if none would; alternative_id is the car_id of a similar car in train that
-    already meets the target, or None."""
+    train) for the cheapest change you judge would meet the target, or {}
+    if none would; alternative_id is the car_id of a similar car in train
+    that already meets every goal in target, or None."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
+
+----- flow.py -----
+[PASTE THE FULL CONTENTS OF flow.py HERE]
+
+----- blame.py -----
+[PASTE THE FULL CONTENTS OF blame.py HERE]
+
+----- justify.py -----
+[PASTE THE FULL CONTENTS OF justify.py HERE]
+
+----- choose.py -----
+[PASTE THE FULL CONTENTS OF choose.py HERE]
 
 Reply with only the complete contents of fix.py, in a single python code block, with no other text.
 ```
@@ -343,7 +443,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py
 
 This step must answer these customer requests:
 - "Identify unusual vehicle measurements that may indicate incorrect data."
@@ -357,6 +457,32 @@ def spot(train, test):
     claims. Return {"scores": [...], "flags": [...]}: one float per test
     car (higher = more suspicious) and one bool per test car (True =
     suspicious), both in the same order as test."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
+
+----- flow.py -----
+[PASTE THE FULL CONTENTS OF flow.py HERE]
+
+----- blame.py -----
+[PASTE THE FULL CONTENTS OF blame.py HERE]
+
+----- justify.py -----
+[PASTE THE FULL CONTENTS OF justify.py HERE]
+
+----- choose.py -----
+[PASTE THE FULL CONTENTS OF choose.py HERE]
+
+----- fix.py -----
+[PASTE THE FULL CONTENTS OF fix.py HERE]
 
 Reply with only the complete contents of spot.py, in a single python code block, with no other text.
 ```
@@ -380,7 +506,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py, spot.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py, spot.py
 
 This step must answer these customer requests:
 - "Compare our car-analysis system against a strong baseline."
@@ -395,6 +521,35 @@ def race(train, test, baseline):
     Return {"model_predictions": [...], "baseline_predictions": [...]}:
     your predictions and the baseline's, one float per test car, in the
     same order as test."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
+
+----- flow.py -----
+[PASTE THE FULL CONTENTS OF flow.py HERE]
+
+----- blame.py -----
+[PASTE THE FULL CONTENTS OF blame.py HERE]
+
+----- justify.py -----
+[PASTE THE FULL CONTENTS OF justify.py HERE]
+
+----- choose.py -----
+[PASTE THE FULL CONTENTS OF choose.py HERE]
+
+----- fix.py -----
+[PASTE THE FULL CONTENTS OF fix.py HERE]
+
+----- spot.py -----
+[PASTE THE FULL CONTENTS OF spot.py HERE]
 
 Reply with only the complete contents of race.py, in a single python code block, with no other text.
 ```
@@ -420,7 +575,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): none (this is the first step).
+Files from earlier steps (full contents pasted at the end of this prompt): none (this is the first step).
 
 This step must answer these customer requests:
 - "From 400 cars, find unusually great cars."
@@ -456,7 +611,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
@@ -469,6 +624,11 @@ def guess(train, test):
     """train: cars, all columns known. test: cars, features only. Return
     {"mpg": [...]}: one predicted Mpg (a float) per test car, in the same
     order as test."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
 
 Reply with only the complete contents of guess.py, in a single python code block, with no other text.
 ```
@@ -492,7 +652,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
@@ -506,6 +666,14 @@ def certify(group_a, group_b):
     groups of cars. Return {"different": bool, "effect": float}: different
     is True only if the difference between the groups is real rather than
     noise; effect is a float saying how big the difference is (0 = none)."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
 
 Reply with only the complete contents of certify.py, in a single python code block, with no other text.
 ```
@@ -529,7 +697,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
@@ -544,6 +712,17 @@ def flow(train, incoming, threshold=30):
     reading the next; you may not look ahead or go back. Return
     {"decisions": [...]}: one string per incoming car, in arrival order:
     "reject" if you judge its Mpg will fall below threshold, else "accept"."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
 
 Reply with only the complete contents of flow.py, in a single python code block, with no other text.
 ```
@@ -567,7 +746,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
@@ -582,6 +761,20 @@ def blame(train, car, direction):
     (explain why it is good). Return {"features": [...]}: the names of the
     input columns responsible, most responsible first. Never name a goal
     column or HpX."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
+
+----- flow.py -----
+[PASTE THE FULL CONTENTS OF flow.py HERE]
 
 Reply with only the complete contents of blame.py, in a single python code block, with no other text.
 ```
@@ -605,7 +798,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
@@ -621,6 +814,23 @@ def justify(train, car, verdict):
     the verdict you can defend ("accept" or "reject"), the names of the
     columns whose values support it, and a short plain-English reason a
     skeptical buyer could check against the car's values."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
+
+----- flow.py -----
+[PASTE THE FULL CONTENTS OF flow.py HERE]
+
+----- blame.py -----
+[PASTE THE FULL CONTENTS OF blame.py HERE]
 
 Reply with only the complete contents of justify.py, in a single python code block, with no other text.
 ```
@@ -644,7 +854,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
@@ -662,6 +872,26 @@ def choose(train, candidates, budget, objective, oracle):
     {"selected_id": int, "inspected_ids": [...]}: the candidate you judge
     best (or worst), which must be one of the cars you test-drove, and
     every car_id you passed to oracle, in order, with no repeats."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
+
+----- flow.py -----
+[PASTE THE FULL CONTENTS OF flow.py HERE]
+
+----- blame.py -----
+[PASTE THE FULL CONTENTS OF blame.py HERE]
+
+----- justify.py -----
+[PASTE THE FULL CONTENTS OF justify.py HERE]
 
 Reply with only the complete contents of choose.py, in a single python code block, with no other text.
 ```
@@ -685,7 +915,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
@@ -695,16 +925,41 @@ This step must answer these customer requests:
 Write fix.py defining exactly:
 
 def fix(train, car, target, allowed_changes):
-    """train: cars, all columns known. car: one car whose Mpg misses the
-    target, all columns known. target: e.g. {"Mpg+": 30}, meaning reach at
-    least 30 Mpg. allowed_changes: the columns you may change, each with a
-    cost weight, e.g. {"Clndrs": 1.0, "Volume": 1.0}. The cost of a change
-    is weight * |new - old| / (max - min of that column in train), summed
-    over the changed columns. Return {"changes": {...}, "alternative_id": ...}:
+    """train: cars, all columns known. car: one car, all columns known, that
+    misses at least one goal in target. target: goal thresholds, e.g.
+    {"Mpg+": 30, "Lbs-": 3000}: a "+" goal must reach at least its value and
+    a "-" goal must be at most its value. allowed_changes: the input columns
+    you may change, each with a cost weight, e.g. {"Clndrs": 1.0,
+    "Volume": 1.0, "Model": 1.0, "origin": 1.0}. The cost of a change is
+    weight * |new - old| / (max - min of that column in train), summed over
+    the changed columns. Return {"changes": {...}, "alternative_id": ...}:
     changes maps allowed columns to new values (within the range seen in
-    train) for the cheapest change you judge would reach the target, or {}
-    if none would; alternative_id is the car_id of a similar car in train that
-    already meets the target, or None."""
+    train) for the cheapest change you judge would meet the target, or {}
+    if none would; alternative_id is the car_id of a similar car in train
+    that already meets every goal in target, or None."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
+
+----- flow.py -----
+[PASTE THE FULL CONTENTS OF flow.py HERE]
+
+----- blame.py -----
+[PASTE THE FULL CONTENTS OF blame.py HERE]
+
+----- justify.py -----
+[PASTE THE FULL CONTENTS OF justify.py HERE]
+
+----- choose.py -----
+[PASTE THE FULL CONTENTS OF choose.py HERE]
 
 Reply with only the complete contents of fix.py, in a single python code block, with no other text.
 ```
@@ -728,7 +983,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
@@ -743,6 +998,32 @@ def spot(train, test):
     claims. Return {"scores": [...], "flags": [...]}: one float per test
     car (higher = more suspicious) and one bool per test car (True =
     suspicious), both in the same order as test."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
+
+----- flow.py -----
+[PASTE THE FULL CONTENTS OF flow.py HERE]
+
+----- blame.py -----
+[PASTE THE FULL CONTENTS OF blame.py HERE]
+
+----- justify.py -----
+[PASTE THE FULL CONTENTS OF justify.py HERE]
+
+----- choose.py -----
+[PASTE THE FULL CONTENTS OF choose.py HERE]
+
+----- fix.py -----
+[PASTE THE FULL CONTENTS OF fix.py HERE]
 
 Reply with only the complete contents of spot.py, in a single python code block, with no other text.
 ```
@@ -766,7 +1047,7 @@ Header conventions: a name starting with an uppercase letter is numeric, lowerca
 
 "train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
 
-Files from earlier steps (attached to this message): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py, spot.py
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py, spot.py
 Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
 
 This step must answer these customer requests:
@@ -782,6 +1063,35 @@ def race(train, test, baseline):
     Return {"model_predictions": [...], "baseline_predictions": [...]}:
     your predictions and the baseline's, one float per test car, in the
     same order as test."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+[PASTE THE FULL CONTENTS OF remember.py HERE]
+
+----- guess.py -----
+[PASTE THE FULL CONTENTS OF guess.py HERE]
+
+----- certify.py -----
+[PASTE THE FULL CONTENTS OF certify.py HERE]
+
+----- flow.py -----
+[PASTE THE FULL CONTENTS OF flow.py HERE]
+
+----- blame.py -----
+[PASTE THE FULL CONTENTS OF blame.py HERE]
+
+----- justify.py -----
+[PASTE THE FULL CONTENTS OF justify.py HERE]
+
+----- choose.py -----
+[PASTE THE FULL CONTENTS OF choose.py HERE]
+
+----- fix.py -----
+[PASTE THE FULL CONTENTS OF fix.py HERE]
+
+----- spot.py -----
+[PASTE THE FULL CONTENTS OF spot.py HERE]
 
 Reply with only the complete contents of race.py, in a single python code block, with no other text.
 ```
