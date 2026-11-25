@@ -1,0 +1,329 @@
+You are writing step 5 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only blame.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py
+
+This step must answer these customer requests:
+- "Identify which vehicle characteristics contribute to poor performance or fuel efficiency."
+- "Identify which vehicle characteristics contribute to good performance or fuel efficiency."
+
+Write blame.py defining exactly:
+
+def blame(train, car, direction):
+    """train: cars, all columns known. car: one car, all columns known.
+    direction: "poor" (explain why this car's Mpg is poor) or "good"
+    (explain why it is good). Return {"features": [...]}: the names of the
+    input columns responsible, most responsible first. Never name a goal
+    column or HpX."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+def remember(train, k=10):
+    """Return the IDs of the k best and k worst cars by overall goal score."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = (("Lbs-", False), ("Acc+", True), ("Mpg+", True))
+    scales = []
+    for column, maximize in goals:
+        low = min(car[column] for car in train)
+        high = max(car[column] for car in train)
+        if high > low:
+            ideal = high if maximize else low
+            scales.append((column, ideal, high - low))
+
+    def distance_squared(car):
+        return sum(
+            ((car[column] - ideal) / span) ** 2
+            for column, ideal, span in scales
+        )
+
+    scored = [(distance_squared(car), car["car_id"]) for car in train]
+    best = sorted(scored)
+    worst = sorted(scored, key=lambda entry: (-entry[0], entry[1]))
+
+    return {
+        "best_ids": [car_id for _, car_id in best[:k]],
+        "worst_ids": [car_id for _, car_id in worst[:k]],
+    }
+
+
+----- guess.py -----
+from math import log, sqrt
+
+
+def guess(train, test):
+    """Return one predicted MPG per test car, in test order.
+
+    A prediction of at least 30.0 meets the minimum MPG requirement.
+    """
+    if not test:
+        return {"mpg": []}
+    if not train:
+        return {"mpg": [30.0 for _ in test]}
+
+    def features(car):
+        cylinders = car["Clndrs"]
+        displacement = log(max(1.0, car["Volume"]) / 150.0)
+        year = (car["Model"] - 76.0) / 6.0
+        european = float(car["origin"] == 2)
+        japanese = float(car["origin"] == 3)
+
+        return [
+            float(cylinders),
+            float(cylinders == 4),
+            float(cylinders == 6),
+            float(cylinders == 8),
+            displacement,
+            displacement ** 2,
+            max(0.0, displacement),
+            max(0.0, displacement - log(2.0)),
+            year,
+            max(0.0, year),
+            displacement * year,
+            (cylinders - 4.0) * year,
+            european,
+            japanese,
+            european * displacement,
+            japanese * displacement,
+            european * year,
+            japanese * year,
+        ]
+
+    rows = [features(car) for car in train]
+    targets = [float(car["Mpg+"]) for car in train]
+    count = len(rows)
+    mean_mpg = sum(targets) / count
+    low_mpg = min(targets)
+    high_mpg = max(targets)
+
+    # Standardize the basis so the ridge penalty works across feature scales.
+    columns = []
+    for index, values in enumerate(zip(*rows)):
+        mean = sum(values) / count
+        scale = sqrt(sum((value - mean) ** 2 for value in values) / count)
+        if scale > 0.0:
+            columns.append((index, mean, max(scale, 0.1)))
+
+    def standardized(row):
+        return [(row[index] - mean) / scale for index, mean, scale in columns]
+
+    design = [standardized(row) for row in rows]
+    width = len(columns)
+    matrix = [[0.0] * width for _ in range(width)]
+    rhs = [0.0] * width
+    for row, target in zip(design, targets):
+        for i, value in enumerate(row):
+            rhs[i] += value * (target - mean_mpg)
+            for j in range(i + 1):
+                matrix[i][j] += value * row[j]
+
+    # Factor the regularized normal equations as L times its transpose.
+    lower = [[0.0] * width for _ in range(width)]
+    penalty = max(2.0, 0.015 * count)
+    for i in range(width):
+        matrix[i][i] += penalty
+        for j in range(i + 1):
+            remainder = matrix[i][j] - sum(
+                lower[i][k] * lower[j][k] for k in range(j)
+            )
+            lower[i][j] = sqrt(remainder) if i == j else remainder / lower[j][j]
+
+    intermediate = [0.0] * width
+    for i in range(width):
+        intermediate[i] = (
+            rhs[i] - sum(lower[i][j] * intermediate[j] for j in range(i))
+        ) / lower[i][i]
+
+    weights = [0.0] * width
+    for i in range(width - 1, -1, -1):
+        weights[i] = (
+            intermediate[i]
+            - sum(lower[j][i] * weights[j] for j in range(i + 1, width))
+        ) / lower[i][i]
+
+    predictions = []
+    for car in test:
+        row = standardized(features(car))
+        mpg = mean_mpg + sum(value * weight for value, weight in zip(row, weights))
+        predictions.append(float(min(high_mpg, max(low_mpg, mpg))))
+
+    return {"mpg": predictions}
+
+
+----- certify.py -----
+from itertools import combinations
+from math import comb
+from random import sample
+
+
+def certify(group_a, group_b):
+    """Return a two-sided significance decision and absolute Cliff's delta."""
+    if not group_a or not group_b:
+        return {"different": False, "effect": 0.0}
+
+    if len(group_a) > len(group_b):
+        group_a, group_b = group_b, group_a
+
+    size_a = len(group_a)
+    size_b = len(group_b)
+    total = size_a + size_b
+
+    pooled = sorted(
+        [(value, True) for value in group_a]
+        + [(value, False) for value in group_b]
+    )
+
+    # Use doubled midranks so ties and permutation comparisons are exact.
+    ranks = []
+    observed_sum = 0
+    start = 0
+    while start < total:
+        end = start + 1
+        while end < total and pooled[end][0] == pooled[start][0]:
+            end += 1
+        rank = start + end + 1
+        ranks.extend([rank] * (end - start))
+        observed_sum += rank * sum(in_a for _, in_a in pooled[start:end])
+        start = end
+
+    center = size_a * (total + 1)
+    observed_distance = abs(observed_sum - center)
+    effect = observed_distance / (size_a * size_b)
+
+    # Require at least a small effect as well as significance at the 5% level.
+    if effect < 0.147:
+        return {"different": False, "effect": effect}
+
+    allocations = comb(total, size_a)
+    if allocations <= 10_000:
+        extreme = sum(
+            abs(sum(selected) - center) >= observed_distance
+            for selected in combinations(ranks, size_a)
+        )
+        p_value = extreme / allocations
+    else:
+        trials = 9_999
+        extreme = sum(
+            abs(sum(sample(ranks, size_a)) - center) >= observed_distance
+            for _ in range(trials)
+        )
+        p_value = (extreme + 1) / (trials + 1)
+
+    return {"different": p_value <= 0.05, "effect": effect}
+
+
+----- flow.py -----
+from math import log, sqrt
+
+
+def flow(train, incoming, threshold=30):
+    """Decide whether each arriving car meets the minimum predicted MPG."""
+    if not train:
+        decision = "reject" if 30.0 < threshold else "accept"
+        return {"decisions": [decision for _ in incoming]}
+
+    targets = [car["Mpg+"] for car in train]
+    low_mpg, high_mpg = min(targets), max(targets)
+    if high_mpg < threshold or low_mpg >= threshold:
+        decision = "reject" if high_mpg < threshold else "accept"
+        return {"decisions": [decision for _ in incoming]}
+
+    def features(car):
+        cylinders = car["Clndrs"]
+        displacement = log(max(1.0, car["Volume"]) / 150.0)
+        year = (car["Model"] - 76.0) / 6.0
+        european = float(car["origin"] == 2)
+        japanese = float(car["origin"] == 3)
+        return (
+            float(cylinders),
+            float(cylinders == 4),
+            float(cylinders == 6),
+            float(cylinders == 8),
+            displacement,
+            displacement ** 2,
+            max(0.0, displacement),
+            max(0.0, displacement - log(2.0)),
+            year,
+            max(0.0, year),
+            displacement * year,
+            (cylinders - 4.0) * year,
+            european,
+            japanese,
+            european * displacement,
+            japanese * displacement,
+            european * year,
+            japanese * year,
+        )
+
+    rows = [features(car) for car in train]
+    count = len(rows)
+    mean_mpg = sum(targets) / count
+    columns = []
+    for index, values in enumerate(zip(*rows)):
+        mean = sum(values) / count
+        scale = sqrt(sum((value - mean) ** 2 for value in values) / count)
+        if scale > 0.0:
+            columns.append((index, mean, max(scale, 0.1)))
+
+    def standardize(row):
+        return [(row[index] - mean) / scale for index, mean, scale in columns]
+
+    # Fit ridge regression once, before consuming the incoming iterator.
+    width = len(columns)
+    matrix = [[0.0] * width for _ in range(width)]
+    rhs = [0.0] * width
+    for raw_row, target in zip(rows, targets):
+        row = standardize(raw_row)
+        for i, value in enumerate(row):
+            rhs[i] += value * (target - mean_mpg)
+            for j in range(i + 1):
+                matrix[i][j] += value * row[j]
+
+    penalty = max(2.0, 0.015 * count)
+    lower = [[0.0] * width for _ in range(width)]
+    for i in range(width):
+        matrix[i][i] += penalty
+        for j in range(i + 1):
+            remainder = matrix[i][j] - sum(
+                lower[i][k] * lower[j][k] for k in range(j)
+            )
+            lower[i][j] = sqrt(remainder) if i == j else remainder / lower[j][j]
+
+    intermediate = [0.0] * width
+    for i in range(width):
+        intermediate[i] = (
+            rhs[i] - sum(lower[i][j] * intermediate[j] for j in range(i))
+        ) / lower[i][i]
+
+    weights = [0.0] * width
+    for i in range(width - 1, -1, -1):
+        weights[i] = (
+            intermediate[i]
+            - sum(lower[j][i] * weights[j] for j in range(i + 1, width))
+        ) / lower[i][i]
+
+    decisions = []
+    for car in incoming:
+        row = standardize(features(car))
+        mpg = mean_mpg + sum(value * weight for value, weight in zip(row, weights))
+        decisions.append("reject" if mpg < threshold else "accept")
+
+    return {"decisions": decisions}
+
+
+Reply with only the complete contents of blame.py, in a single python code block, with no other text.
