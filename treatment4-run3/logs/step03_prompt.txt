@@ -1,0 +1,115 @@
+You are writing step 3 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library plus scikit-learn and NumPy, which are installed. Do not import pandas or any other package.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only certify.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py
+Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
+
+This step must answer these customer requests:
+- "Determine whether better-performing groups of cars are meaningfully different or just statistical noise."
+- "Determine whether worse-performing groups of cars are meaningfully different or just statistical noise."
+
+Write certify.py defining exactly:
+
+def certify(group_a, group_b):
+    """group_a, group_b: two lists of floats, e.g. one goal's values for two
+    groups of cars. Return {"different": bool, "effect": float}: different
+    is True only if the difference between the groups is real rather than
+    noise; effect is a float saying how big the difference is (0 = none)."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+def remember(train, k=10):
+    """Return the best and worst car IDs in order of overall goal performance."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    scales = []
+    for goal in goals:
+        low = min(car[goal] for car in train)
+        high = max(car[goal] for car in train)
+        if high > low:
+            ideal = low if goal.endswith("-") else high
+            scales.append((goal, ideal, high - low))
+
+    def distance_squared(car):
+        return sum(
+            ((car[goal] - ideal) / span) ** 2
+            for goal, ideal, span in scales
+        )
+
+    ranked = sorted(
+        (distance_squared(car), car["car_id"]) for car in train
+    )
+    return {
+        "best_ids": [car_id for _, car_id in ranked[:k]],
+        "worst_ids": [car_id for _, car_id in ranked[:-k-1:-1]],
+    }
+
+
+----- guess.py -----
+import random
+
+from sklearn.ensemble import ExtraTreesRegressor, GradientBoostingRegressor
+
+
+def guess(train, test):
+    """Return one predicted MPG float per test car, in input order.
+
+    A prediction of at least 30.0 meets the fuel-efficiency requirement.
+    """
+    if not test:
+        return {"mpg": []}
+    if not train:
+        raise ValueError("MPG prediction requires at least one training car")
+
+    def features(car):
+        origin = car["origin"]
+        return [
+            car["Clndrs"],
+            car["Volume"],
+            car["Model"],
+            origin == 1,
+            origin == 2,
+            origin == 3,
+        ]
+
+    mpg = [car["Mpg+"] for car in train]
+    if min(mpg) == max(mpg):
+        return {"mpg": [float(mpg[0])] * len(test)}
+
+    train_features = [features(car) for car in train]
+    test_features = [features(car) for car in test]
+    trees = ExtraTreesRegressor(
+        n_estimators=256,
+        min_samples_leaf=3,
+        random_state=random.getrandbits(32),
+    )
+    boosting = GradientBoostingRegressor(
+        n_estimators=120,
+        learning_rate=0.05,
+        max_depth=2,
+        min_samples_leaf=5,
+        random_state=random.getrandbits(32),
+    )
+    trees.fit(train_features, mpg)
+    boosting.fit(train_features, mpg)
+    predictions = (trees.predict(test_features) + boosting.predict(test_features)) / 2
+    return {"mpg": [float(value) for value in predictions]}
+
+
+Reply with only the complete contents of certify.py, in a single python code block, with no other text.
