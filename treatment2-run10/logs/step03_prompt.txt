@@ -1,0 +1,121 @@
+You are writing step 3 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only certify.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py
+Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
+
+This step must answer these customer requests:
+- "Determine whether better-performing groups of cars are meaningfully different or just statistical noise."
+- "Determine whether worse-performing groups of cars are meaningfully different or just statistical noise."
+
+Write certify.py defining exactly:
+
+def certify(group_a, group_b):
+    """group_a, group_b: two lists of floats, e.g. one goal's values for two
+    groups of cars. Return {"different": bool, "effect": float}: different
+    is True only if the difference between the groups is real rather than
+    noise; effect is a float saying how big the difference is (0 = none)."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+def remember(train, k=10):
+    """Return the IDs of the k best and k worst cars across the three goals."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    bounds = [
+        (min(car[goal] for car in train), max(car[goal] for car in train))
+        for goal in goals
+    ]
+
+    def distance_from_ideal(car):
+        distance_squared = 0.0
+        for goal, (low, high) in zip(goals, bounds):
+            if low == high:
+                continue
+            gap = car[goal] - low if goal.endswith("-") else high - car[goal]
+            distance_squared += (gap / (high - low)) ** 2
+        return distance_squared
+
+    ranked = sorted(train, key=lambda car: (distance_from_ideal(car), car["car_id"]))
+    return {
+        "best_ids": [car["car_id"] for car in ranked[:k]],
+        "worst_ids": [car["car_id"] for car in reversed(ranked[-k:])],
+    }
+
+
+----- guess.py -----
+from math import log1p
+
+
+def guess(train, test):
+    """Return one predicted MPG per test car, in test order."""
+    if not train:
+        return {"mpg": [30.0 for _ in test]}
+
+    def features(car):
+        volume = car["Volume"]
+        return (
+            None if volume is None else log1p(volume),
+            car["Model"],
+            car["Clndrs"],
+            car["origin"],
+        )
+
+    examples = [(features(car), float(car["Mpg+"])) for car in train]
+    fallback = sum(mpg for _, mpg in examples) / len(examples)
+
+    # Engine size and model year carry most of the distance weight.
+    # Cylinder count also reflects engine size, so give it less weight.
+    scales = (0.45, 6.0, 8.0)
+
+    def distance(query, known):
+        total = 0.0
+        for left, right, scale in zip(query, known, scales):
+            if left is not None:
+                total += 1.0 if right is None else ((left - right) / scale) ** 2
+        if query[3] is not None and query[3] != known[3]:
+            total += 0.16
+        return total
+
+    predictions = []
+    for car in test:
+        query = features(car)
+        if all(value is None for value in query):
+            predictions.append(fallback)
+            continue
+
+        neighbors = [(distance(query, known), mpg) for known, mpg in examples]
+        neighbors.sort(key=lambda neighbor: neighbor[0])
+        cutoff = neighbors[min(8, len(neighbors) - 1)][0]
+        weighted_sum = 0.0
+        weight_sum = 0.0
+        for squared_distance, mpg in neighbors:
+            if squared_distance > cutoff:
+                break
+            weight = 1.0 / (squared_distance + 0.04)
+            weighted_sum += weight * mpg
+            weight_sum += weight
+
+        # A prediction of at least 30.0 meets the fuel-efficiency requirement.
+        predictions.append(weighted_sum / weight_sum)
+
+    return {"mpg": predictions}
+
+
+Reply with only the complete contents of certify.py, in a single python code block, with no other text.
