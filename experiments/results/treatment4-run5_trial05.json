@@ -1,0 +1,98 @@
+{
+  "directory": "/Users/simonepanja/csc491/seai-ugrad-proj/treatment4-run5",
+  "trial": 5,
+  "skills": {
+    "remember": {
+      "status": "scored",
+      "metrics": {
+        "best_precision": 0.9,
+        "worst_precision": 1.0
+      }
+    },
+    "guess": {
+      "status": "scored",
+      "metrics": {
+        "mae": 3.218162530430974,
+        "accuracy": 0.7875,
+        "balanced_accuracy": 0.7469374597034171
+      }
+    },
+    "certify": {
+      "status": "scored",
+      "metrics": {
+        "accuracy": 0.6666666666666666,
+        "false_positive_rate": 0.0
+      }
+    },
+    "flow": {
+      "status": "scored",
+      "metrics": {
+        "accuracy": 0.7875,
+        "failure_recall": 0.9787234042553191
+      }
+    },
+    "blame": {
+      "status": "scored",
+      "metrics": {
+        "good_top1": 0.0,
+        "poor_top1": 0.0,
+        "evaluation_scope": "top-feature agreement only"
+      }
+    },
+    "justify": {
+      "status": "scored",
+      "metrics": {
+        "verdict_accuracy": 1.0,
+        "evidence_precision": 0.6666666666666667,
+        "cases_evaluated": 10,
+        "evaluation_scope": "feature evidence; prose not validated"
+      }
+    },
+    "choose": {
+      "status": "scored",
+      "metrics": {
+        "best": {
+          "quality": 0.8637155208751883,
+          "inspections": 10
+        },
+        "worst": {
+          "quality": 0.9310130497830641,
+          "inspections": 10
+        }
+      }
+    },
+    "fix": {
+      "status": "scored",
+      "metrics": {
+        "average_change_cost": 0.3651808785529716,
+        "valid_alternative_rate": 1.0,
+        "changes_proposed_rate": 1.0,
+        "cases_evaluated": 10,
+        "evaluation_scope": "Edit validity and replacement suitability; repair outcomes not independently validated"
+      }
+    },
+    "spot": {
+      "status": "scored",
+      "metrics": {
+        "precision": 0.8,
+        "recall": 1.0,
+        "f1": 0.8888888888888888
+      }
+    },
+    "race": {
+      "status": "scored",
+      "metrics": {
+        "weak": {
+          "model_mae": 3.2505065976668286,
+          "baseline_mae": 7.404874213836479,
+          "improvement": 4.15436761616965
+        },
+        "strong": {
+          "model_mae": 3.2535699627561256,
+          "baseline_mae": 3.8759187933065613,
+          "improvement": 0.6223488305504357
+        }
+      }
+    }
+  }
+}
