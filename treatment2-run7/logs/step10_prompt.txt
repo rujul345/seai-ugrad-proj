@@ -1,0 +1,529 @@
+You are writing step 10 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library only. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only race.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py, spot.py
+Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
+
+This step must answer these customer requests:
+- "Compare our car-analysis system against a strong baseline."
+- "Compare our car-analysis system against a weak baseline."
+
+Write race.py defining exactly:
+
+def race(train, test, baseline):
+    """train: cars, all columns known. test: cars, features only.
+    baseline(train, test) is a function that returns a list of predicted
+    Mpg floats, one per test car. Race your best Mpg predictor against it.
+    Return {"model_predictions": [...], "baseline_predictions": [...]}:
+    your predictions and the baseline's, one float per test car, in the
+    same order as test."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+from math import sqrt
+
+
+def remember(train, k=10):
+    """Return the IDs of the k best and k worst cars, in rank order."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    bounds = [
+        (min(car[goal] for car in train), max(car[goal] for car in train))
+        for goal in goals
+    ]
+
+    def score(car):
+        distance_to_best = 0.0
+        distance_to_worst = 0.0
+        for goal, (low, high) in zip(goals, bounds):
+            if low == high:
+                continue
+            value = (car[goal] - low) / (high - low)
+            if goal.endswith("-"):
+                value = 1.0 - value
+            distance_to_best += (1.0 - value) ** 2
+            distance_to_worst += value ** 2
+
+        best = sqrt(distance_to_best)
+        worst = sqrt(distance_to_worst)
+        return worst / (best + worst) if best + worst else 0.5
+
+    ranked = [(score(car), car["car_id"]) for car in train]
+    best = sorted(ranked, key=lambda entry: (-entry[0], entry[1]))
+    worst = sorted(ranked)
+    return {
+        "best_ids": [car_id for _, car_id in best[:k]],
+        "worst_ids": [car_id for _, car_id in worst[:k]],
+    }
+
+
+----- guess.py -----
+def guess(train, test):
+    """Return {"mpg": [...]} with one float prediction per test car."""
+    if not test:
+        return {"mpg": []}
+    if not train:
+        return {"mpg": [0.0 for _ in test]}
+
+    numeric = ("Clndrs", "Volume", "Model")
+    scales = {}
+    for column in numeric:
+        values = [car[column] for car in train if car[column] is not None]
+        scales[column] = (max(values) - min(values) or 1.0) if values else 1.0
+
+    def distance_squared(car, known):
+        total = 0.0
+        for column in numeric:
+            value, reference = car[column], known[column]
+            if value is not None and reference is not None:
+                total += ((value - reference) / scales[column]) ** 2
+
+        origin, reference_origin = car["origin"], known["origin"]
+        if origin is not None and reference_origin is not None:
+            if origin != reference_origin:
+                total += 0.04
+        return total
+
+    predictions = []
+    for car in test:
+        neighbors = sorted(
+            (distance_squared(car, known), float(known["Mpg+"]))
+            for known in train
+        )
+        cutoff = neighbors[min(11, len(neighbors) - 1)][0]
+        weighted_mpg = 0.0
+        total_weight = 0.0
+        for distance, mpg in neighbors:
+            if distance > cutoff:
+                break
+            weight = 1.0 / (distance + 0.005)
+            weighted_mpg += weight * mpg
+            total_weight += weight
+        predictions.append(weighted_mpg / total_weight)
+
+    return {"mpg": predictions}
+
+
+----- certify.py -----
+from itertools import combinations
+from math import comb
+import random
+
+
+def certify(group_a, group_b):
+    """Report whether the groups differ and the absolute Cliff's delta."""
+    if not group_a or not group_b:
+        return {"different": False, "effect": 0.0}
+
+    if len(group_a) > len(group_b):
+        group_a, group_b = group_b, group_a
+
+    size_a = len(group_a)
+    size_b = len(group_b)
+    pooled = sorted(
+        [(value, True) for value in group_a]
+        + [(value, False) for value in group_b]
+    )
+    total = len(pooled)
+    ranks = [0] * total
+    observed_sum = 0
+    start = 0
+    while start < total:
+        end = start + 1
+        while end < total and pooled[end][0] == pooled[start][0]:
+            end += 1
+        # Double the average rank to keep ties and comparisons exact.
+        doubled_rank = start + end + 1
+        for index in range(start, end):
+            ranks[index] = doubled_rank
+            if pooled[index][1]:
+                observed_sum += doubled_rank
+        start = end
+
+    center = size_a * (total + 1)
+    observed_gap = abs(observed_sum - center)
+    effect = observed_gap / (size_a * size_b)
+    if effect < 0.147:
+        return {"different": False, "effect": effect}
+
+    # Compare the observed rank gap with gaps under exchangeable labels.
+    assignments = comb(total, size_a)
+    if assignments <= 10000:
+        extreme = sum(
+            abs(sum(sample) - center) >= observed_gap
+            for sample in combinations(ranks, size_a)
+        )
+        p_value = extreme / assignments
+    else:
+        draws = 4999
+        extreme = sum(
+            abs(sum(random.sample(ranks, size_a)) - center) >= observed_gap
+            for _ in range(draws)
+        )
+        p_value = (extreme + 1) / (draws + 1)
+
+    return {"different": p_value <= 0.05, "effect": effect}
+
+
+----- flow.py -----
+from guess import guess
+
+
+def flow(train, incoming, threshold=30):
+    """Predict each arriving car's MPG and decide before reading the next."""
+    decisions = []
+    for car in incoming:
+        predicted_mpg = guess(train, [car])["mpg"][0]
+        decisions.append("reject" if predicted_mpg < threshold else "accept")
+    return {"decisions": decisions}
+
+
+----- blame.py -----
+from math import fsum
+
+from guess import guess
+
+
+def blame(train, car, direction):
+    """Rank input features whose observed values favor the requested MPG direction."""
+    features = ("Clndrs", "Volume", "Model", "origin")
+    references = [known for known in train if known["car_id"] != car["car_id"]]
+    if not references:
+        return {"features": []}
+
+    baseline = guess(references, [car])["mpg"][0]
+    sign = 1 if direction == "good" else -1
+    ranked = []
+
+    for feature in features:
+        # Change one feature at a time, weighting replacements by their
+        # frequency among the reference cars.
+        counts = {}
+        for known in references:
+            value = known[feature]
+            if value != car[feature]:
+                counts[value] = counts.get(value, 0) + 1
+
+        alternatives = [dict(car, **{feature: value}) for value in counts]
+        predictions = guess(references, alternatives)["mpg"]
+        contribution = sign * fsum(
+            count * (baseline - prediction)
+            for count, prediction in zip(counts.values(), predictions)
+        ) / len(references)
+
+        if contribution > 1e-9:
+            ranked.append((feature, contribution))
+
+    ranked.sort(key=lambda item: -item[1])
+    return {"features": [feature for feature, _ in ranked]}
+
+
+----- justify.py -----
+from statistics import median
+
+
+def justify(train, car, verdict):
+    """Explain an accept or reject verdict using the car's measured goals."""
+    mpg = car["Mpg+"]
+    cutoff = 30
+    meets_cutoff = mpg >= cutoff
+
+    if meets_cutoff != (verdict == "accept"):
+        verdict = "accept" if meets_cutoff else "reject"
+
+    features = ["Mpg+"]
+    comparison = "meets" if meets_cutoff else "falls below"
+    reasons = [f"This car gets {mpg:g} MPG, which {comparison} the {cutoff} MPG cutoff."]
+
+    references = [known for known in train if known["car_id"] != car["car_id"]]
+    if references:
+        weight = car["Lbs-"]
+        typical_weight = median(known["Lbs-"] for known in references)
+        if (meets_cutoff and weight < typical_weight) or (
+            not meets_cutoff and weight > typical_weight
+        ):
+            features.append("Lbs-")
+            reasons.append(
+                f"It weighs {weight:g} lb, compared with a median of "
+                f"{typical_weight:g} lb among the reference cars."
+            )
+
+        acceleration = car["Acc+"]
+        typical_acceleration = median(known["Acc+"] for known in references)
+        if (meets_cutoff and acceleration > typical_acceleration) or (
+            not meets_cutoff and acceleration < typical_acceleration
+        ):
+            features.append("Acc+")
+            reasons.append(
+                f"Its acceleration score is {acceleration:g}, compared with "
+                f"a reference median of {typical_acceleration:g}."
+            )
+
+    return {"verdict": verdict, "features": features, "reason": " ".join(reasons)}
+
+
+----- choose.py -----
+from guess import guess
+from remember import remember
+
+
+def choose(train, candidates, budget, objective, oracle):
+    """Test-drive promising candidates and return the best or worst measured car."""
+    if objective not in ("best", "worst"):
+        raise ValueError("objective must be 'best' or 'worst'")
+    if budget <= 0 or not candidates:
+        raise ValueError("selection requires a candidate and a positive budget")
+
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    rank_key = f"{objective}_ids"
+    remaining = {car["car_id"]: car for car in candidates}
+    known = list(train)
+    inspected_ids = []
+
+    for _ in range(min(budget, len(remaining))):
+        if known and len(remaining) > 1:
+            pool = list(remaining.values())
+            predicted = [{"car_id": car["car_id"]} for car in pool]
+
+            # Use the same feature-based predictor for each of the three goals.
+            for goal in goals:
+                references = (
+                    known if goal == "Mpg+"
+                    else [dict(car, **{"Mpg+": car[goal]}) for car in known]
+                )
+                values = guess(references, pool)["mpg"]
+                for car, value in zip(predicted, values):
+                    car[goal] = value
+
+            # Include known cars so predicted goals use the observed ranges.
+            ranking = remember(known + predicted, len(known) + len(predicted))
+            car_id = next(car_id for car_id in ranking[rank_key] if car_id in remaining)
+        else:
+            car_id = min(remaining)
+
+        measured = oracle(car_id)
+        car = remaining.pop(car_id)
+        known.append(dict(car, **{goal: measured[goal] for goal in goals}))
+        inspected_ids.append(car_id)
+
+    inspected = set(inspected_ids)
+    ranking = remember(known, len(known))
+    return {
+        "selected_id": next(car_id for car_id in ranking[rank_key] if car_id in inspected),
+        "inspected_ids": inspected_ids,
+    }
+
+
+----- fix.py -----
+from itertools import product
+from math import fsum
+
+from guess import guess
+
+
+def fix(train, car, target, allowed_changes):
+    """Find the cheapest predicted repair and the closest qualifying car."""
+    features = ("Clndrs", "Volume", "Model", "origin")
+    result = {"changes": {}, "alternative_id": None}
+    if not train:
+        return result
+
+    observed = {
+        column: sorted({known[column] for known in train})
+        for column in features
+    }
+    scales = {
+        column: values[-1] - values[0] or 1.0
+        for column, values in observed.items()
+    }
+
+    def difference(column, value):
+        return (
+            allowed_changes.get(column, 1.0)
+            * abs(value - car[column])
+            / scales[column]
+        )
+
+    def meets(value, goal, threshold):
+        return value <= threshold if goal.endswith("-") else value >= threshold
+
+    qualifying = (
+        known for known in train
+        if all(meets(known[goal], goal, limit) for goal, limit in target.items())
+    )
+    alternative = min(
+        qualifying,
+        key=lambda known: (
+            fsum(difference(column, known[column]) for column in features),
+            known["car_id"],
+        ),
+        default=None,
+    )
+    if alternative is not None:
+        result["alternative_id"] = alternative["car_id"]
+
+    references = [known for known in train if known["car_id"] != car["car_id"]]
+    columns = [column for column in features if column in allowed_changes]
+    if not references or not columns:
+        return result
+
+    # Guess returns a weighted average, so each goal is bounded by the
+    # reference values. Use the same predictor for every requested goal.
+    models = []
+    for goal, limit in target.items():
+        values = [known[goal] for known in references]
+        best = min(values) if goal.endswith("-") else max(values)
+        if not meets(best, goal, limit):
+            return result
+        goal_train = references if goal == "Mpg+" else [
+            dict(known, **{"Mpg+": known[goal]}) for known in references
+        ]
+        models.append((goal, limit, goal_train))
+
+    # Search combinations of observed values, including the original value
+    # for each feature so that any subset of allowed changes can be tried.
+    options = [
+        [
+            (value, difference(column, value), value != car[column])
+            for value in sorted(set(observed[column]) | {car[column]})
+        ]
+        for column in columns
+    ]
+    candidates = sorted(
+        (fsum(cost for _, cost, _ in choices), count, choices)
+        for choices in product(*options)
+        if (count := sum(changed for _, _, changed in choices))
+    )
+
+    for _, _, choices in candidates:
+        changes = {
+            column: value
+            for column, (value, _, changed) in zip(columns, choices)
+            if changed
+        }
+        revised = dict(car, **changes)
+        if all(
+            meets(guess(goal_train, [revised])["mpg"][0], goal, limit)
+            for goal, limit, goal_train in models
+        ):
+            result["changes"] = changes
+            break
+
+    return result
+
+
+----- spot.py -----
+from math import isfinite, sqrt
+from statistics import median
+
+from guess import guess
+
+
+def spot(train, test):
+    """Return one anomaly score and flag per test car."""
+    measurements = ("Clndrs", "Volume", "Model", "Lbs-", "Acc+", "Mpg+")
+    goals = ("Lbs-", "Acc+", "Mpg+")
+
+    def invalid(car):
+        return car["origin"] not in (1, 2, 3) or any(
+            car[column] is None or not isfinite(car[column])
+            for column in measurements
+        )
+
+    bounds = {}
+    for column in measurements:
+        values = [car[column] for car in train]
+        if values:
+            low, high = min(values), max(values)
+            bounds[column] = (low, high, high - low or 1.0)
+
+    # Use the existing MPG predictor for each measured goal.
+    models = {
+        goal: train if goal == "Mpg+" else [
+            dict(car, **{"Mpg+": car[goal]}) for car in train
+        ]
+        for goal in goals
+    }
+
+    def signals(car):
+        references = [
+            known for known in train if known["car_id"] != car["car_id"]
+        ]
+        if not references:
+            return None
+
+        nearest = sqrt(min(
+            sum(
+                ((car[column] - known[column]) / bounds[column][2]) ** 2
+                for column in measurements
+            ) + 0.04 * (car["origin"] != known["origin"])
+            for known in references
+        ))
+
+        residuals = []
+        for goal in goals:
+            model = [
+                known for known in models[goal]
+                if known["car_id"] != car["car_id"]
+            ]
+            predicted = guess(model, [car])["mpg"][0]
+            residuals.append(abs(car[goal] - predicted) / bounds[goal][2])
+
+        return [nearest, *residuals]
+
+    # Leave each reference car out of its own prediction and neighbor search.
+    calibration = [row for car in train if (row := signals(car)) is not None]
+    scales = [
+        max(0.02, median(values)) for values in zip(*calibration)
+    ]
+
+    def combined(row):
+        return max(value / scale for value, scale in zip(row, scales))
+
+    threshold = 4.0
+    if calibration:
+        baseline = sorted(combined(row) for row in calibration)
+        threshold = max(threshold, baseline[int(0.96 * (len(baseline) - 1))])
+
+    scores = []
+    flags = []
+    for car in test:
+        if invalid(car):
+            score = 100.0
+        else:
+            row = signals(car) if calibration else None
+            score = combined(row) / threshold if row is not None else 0.0
+
+            # Large departures from the observed range are suspicious even
+            # when the predictor is uncertain about this combination.
+            for column, (low, high, span) in bounds.items():
+                value = car[column]
+                excess = max(low - value, value - high, 0.0)
+                score = max(score, excess / (0.10 * span))
+
+            if any(car[column] % 1 for column in ("Clndrs", "Model")):
+                score = max(score, 2.0)
+
+        scores.append(float(score))
+        flags.append(score > 1.0)
+
+    return {"scores": scores, "flags": flags}
+
+
+Reply with only the complete contents of race.py, in a single python code block, with no other text.
