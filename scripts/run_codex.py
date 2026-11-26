@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one official treatment run (10 steps) through the Codex CLI (`codex exec`),
+"""Run one official treatment run (T1-T6, 10 steps) through the Codex CLI (`codex exec`),
 on your ChatGPT plan. Each step is a fresh, non-interactive Codex session in a
 brand-new empty folder, so Codex never sees your repo, data or other runs.
 
@@ -13,6 +13,9 @@ Codex to find. Its session logs from official runs collect there.
 Use (from your repo root, on the run's branch, e.g. `git switch -c t1-r2`):
   python3 run_codex.py --treatment T1 --run 2 --price-in 2 --price-cached 0.1 --price-out 10
   python3 run_codex.py --treatment T1 --run 2 --dry-run     # test without Codex
+
+T5/T6 also need timm/ezr's ezr.py saved at lib/ezr.py (pasted into every
+prompt and copied into the run folder before step 1, tagged step0).
 
 It writes treatment1-run2/<skill>.py, logs/ with every prompt and reply, appends
 one line per step to experiments/run_log.csv, and commits + tags each step
@@ -88,7 +91,7 @@ def git(*a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--treatment", required=True, choices=["T1", "T2"])
+    ap.add_argument("--treatment", required=True, choices=["T1", "T2", "T3", "T4", "T5", "T6"])
     ap.add_argument("--run", type=int, required=True)
     ap.add_argument("--prompts", default="prompts/treatment_prompts.md")
     ap.add_argument("--codex", default="codex", help="path to the codex command")
@@ -101,6 +104,7 @@ def main():
     ap.add_argument("--price-in", type=float)
     ap.add_argument("--price-cached", type=float)
     ap.add_argument("--price-out", type=float)
+    ap.add_argument("--ezr", default="lib/ezr.py", help="ezr.py to paste into T5/T6 prompts")
     ap.add_argument("--log", default="experiments/run_log.csv")
     ap.add_argument("--no-git", action="store_true", help="skip commit + tag")
     ap.add_argument("--dry-run", action="store_true", help="fake Codex, to test the pipeline")
@@ -127,7 +131,7 @@ def main():
             a.codex_home = str(h)
     tnum = a.treatment[1:]
     folder = Path(f"treatment{tnum}-run{a.run}")
-    if folder.exists() and any(folder.glob("*.py")):
+    if folder.exists() and any(f.name != "ezr.py" for f in folder.glob("*.py")):
         sys.exit(f"{folder} already has files: pick a new run number")
     (folder / "logs").mkdir(parents=True, exist_ok=True)
     tag_base = f"t{tnum}-r{a.run}"
@@ -136,6 +140,17 @@ def main():
                                 capture_output=True, text=True).stdout.strip()
         if branch != tag_base:
             sys.exit(f"You are on branch '{branch}'. Run: git switch main && git switch -c {tag_base}")
+
+    if a.treatment in ("T5", "T6"):
+        lib = Path(a.ezr)
+        if not lib.exists():
+            sys.exit(f"T5/T6 need {lib}: save timm/ezr's ezr.py there (or pass --ezr)")
+        shutil.copy(lib, folder / "ezr.py")      # background library, not new code
+        if not a.no_git:
+            git("add", str(folder))
+            git("commit", "-q", "--allow-empty", "-m", f"{tag_base} step0 background ezr.py")
+            git("tag", f"{tag_base}-step0")
+        print(f"Copied {lib} into {folder}/ (tag {tag_base}-step0, not counted as new code)")
 
     log = Path(a.log)
     log.parent.mkdir(parents=True, exist_ok=True)
