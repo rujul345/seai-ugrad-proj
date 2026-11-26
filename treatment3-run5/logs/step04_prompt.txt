@@ -1,0 +1,157 @@
+You are writing step 4 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library plus scikit-learn and NumPy, which are installed. Do not import pandas or any other package.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only flow.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py
+
+This step must answer these customer requests:
+- "Evaluate cars as they arrive one at a time."
+- "Identify incoming cars that fail a buyer's minimum MPG requirement."
+
+Write flow.py defining exactly:
+
+def flow(train, incoming, threshold=30):
+    """train: cars, all columns known. incoming: an iterator that yields one
+    car at a time, features only (no test drive yet). Decide each car before
+    reading the next; you may not look ahead or go back. Return
+    {"decisions": [...]}: one string per incoming car, in arrival order:
+    "reject" if you judge its Mpg will fall below threshold, else "accept"."""
+
+Contents of the earlier files:
+
+----- remember.py -----
+def remember(train, k=10):
+    """Return the IDs of the k best and k worst cars on the three goals."""
+    if not train or k <= 0:
+        return {"best_ids": [], "worst_ids": []}
+
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    bounds = {}
+    for goal in goals:
+        values = [car[goal] for car in train]
+        bounds[goal] = (min(values), max(values))
+
+    def distance_to_ideal(car):
+        distance_squared = 0.0
+        for goal, (low, high) in bounds.items():
+            if high == low:
+                continue
+            gap = car[goal] - low if goal.endswith("-") else high - car[goal]
+            distance_squared += (gap / (high - low)) ** 2
+        return distance_squared
+
+    ranked = sorted(train, key=lambda car: (distance_to_ideal(car), car["car_id"]))
+    return {
+        "best_ids": [car["car_id"] for car in ranked[:k]],
+        "worst_ids": [car["car_id"] for car in reversed(ranked[-k:])],
+    }
+
+
+----- guess.py -----
+from sklearn.ensemble import GradientBoostingRegressor
+
+
+def guess(train, test):
+    """Return one predicted MPG per test car, in test order.
+
+    A prediction of 30.0 or higher meets the minimum MPG requirement.
+    """
+    if not test:
+        return {"mpg": []}
+
+    def features(car):
+        return [
+            car["Clndrs"],
+            car["Volume"],
+            car["Model"],
+            int(car["origin"] == 1),
+            int(car["origin"] == 2),
+            int(car["origin"] == 3),
+        ]
+
+    model = GradientBoostingRegressor(
+        n_estimators=180,
+        learning_rate=0.04,
+        max_depth=3,
+        min_samples_leaf=5,
+        random_state=0,
+    )
+    model.fit([features(car) for car in train], [car["Mpg+"] for car in train])
+    predictions = model.predict([features(car) for car in test])
+    return {"mpg": [float(prediction) for prediction in predictions]}
+
+
+----- certify.py -----
+from itertools import combinations
+from math import comb
+from random import sample
+
+
+def certify(group_a, group_b):
+    """Return the absolute Cliff's delta and whether it is meaningful.
+
+    Require a delta of at least 0.147 and a two-sided permutation test
+    p-value of at most 0.05.
+    """
+    if not group_a or not group_b:
+        return {"different": False, "effect": 0.0}
+
+    # Use the smaller group to keep each permutation inexpensive.
+    if len(group_a) > len(group_b):
+        group_a, group_b = group_b, group_a
+
+    size_a = len(group_a)
+    size_b = len(group_b)
+    total = size_a + size_b
+    values = [*group_a, *group_b]
+    order = sorted(range(total), key=values.__getitem__)
+
+    # Store twice the average rank so ties can be handled with integers.
+    ranks = [0] * total
+    start = 0
+    while start < total:
+        end = start + 1
+        while end < total and values[order[end]] == values[order[start]]:
+            end += 1
+        for position in range(start, end):
+            ranks[order[position]] = start + end + 1
+        start = end
+
+    center = size_a * (total + 1)
+    observed = abs(sum(ranks[:size_a]) - center)
+    effect = observed / (size_a * size_b)
+    if effect < 0.147:
+        return {"different": False, "effect": effect}
+
+    allocations = comb(total, size_a)
+    if allocations <= 10_000:
+        extreme = sum(
+            abs(sum(group_ranks) - center) >= observed
+            for group_ranks in combinations(ranks, size_a)
+        )
+        different = 20 * extreme <= allocations
+    else:
+        trials = 9_999
+        extreme = sum(
+            abs(sum(sample(ranks, size_a)) - center) >= observed
+            for _ in range(trials)
+        )
+        # Count the observed allocation alongside the random allocations.
+        different = 20 * (extreme + 1) <= trials + 1
+
+    return {"different": different, "effect": effect}
+
+
+Reply with only the complete contents of flow.py, in a single python code block, with no other text.
