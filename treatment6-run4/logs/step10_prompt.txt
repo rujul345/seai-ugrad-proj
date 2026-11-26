@@ -1,0 +1,942 @@
+You are writing step 10 of 10 of a small Python library for a used-car yard.
+
+Rules:
+- Python 3 standard library plus the ezr library, whose full source (ezr.py) is pasted at the end of this prompt and sits in this directory: import it with `import ezr` or `from ezr import ...`. Do not import numpy, pandas, scikit-learn, or anything that must be installed.
+- Do not read any files. All data reaches your functions through their arguments.
+- Do not write tests, evaluation code, a demo, or a command-line interface. Write only race.py.
+- A separate evaluator will call your function, so it must match the signature below exactly and return exactly the dict described.
+- Return plain Python values only: dict, list, str, bool, int, float.
+- If you need randomness, use Python's random module (the evaluator seeds it).
+
+The data (auto93.csv, 398 cars) reaches your function as lists of cars. Each car is a dict mapping column name to value, including a "car_id" key holding a unique int. Numbers are ints or floats; a missing value is None. The columns are "Clndrs", "Volume", "HpX", "Model", "origin", "Lbs-", "Acc+", "Mpg+".
+
+Header conventions: a name starting with an uppercase letter is numeric, lowercase is symbolic. A trailing "-" marks a goal to minimize, "+" a goal to maximize, and "X" a column to ignore. So: Clndrs (cylinders), Volume (engine size), Model (model year, 70-82) and origin (symbolic: 1, 2 or 3) are inputs; HpX is ignored; Lbs- (weight), Acc+ (acceleration) and Mpg+ (fuel economy) are goals. A good car is light, quick and economical.
+
+"train" always holds cars with every column present, goals included (only HpX can be None). Where a description below says "features only", those cars have no goal columns: just "car_id", "Clndrs", "Volume", "HpX", "Model" and "origin".
+
+Files from earlier steps (full contents pasted at the end of this prompt): remember.py, guess.py, certify.py, flow.py, blame.py, justify.py, choose.py, fix.py, spot.py
+Reuse the code in those earlier files as much as you can: import from them rather than rewriting what they already do.
+
+This step must answer these customer requests:
+- "Compare our car-analysis system against a strong baseline."
+- "Compare our car-analysis system against a weak baseline."
+
+Write race.py defining exactly:
+
+def race(train, test, baseline):
+    """train: cars, all columns known. test: cars, features only.
+    baseline(train, test) is a function that returns a list of predicted
+    Mpg floats, one per test car. Race your best Mpg predictor against it.
+    Return {"model_predictions": [...], "baseline_predictions": [...]}:
+    your predictions and the baseline's, one float per test car, in the
+    same order as test."""
+
+Contents of the background library:
+
+----- ezr.py -----
+#!/usr/bin/env python3 -B
+"""
+ezr.py: multi-objective XAI using minimal labels.   
+Faster, simpler AI. Better maps, not bigger boots.    
+(c) 2026 Tim Menzies <timm@ieee.org> MIT license.    
+
+Options:    
+      -Start=4         acquire: initial random labels   
+      -Stop=50         acquire: total labelling budget   
+      -Few=128         holdout: max training rows   
+      -Cuts=8          tree: splits to try, per num   
+      -Leaf=4          tree: min rows in any leaf  
+      -Check=5         holdout: top picks to label  
+      -Repeats=20      holdout: how many train/test splits  
+      -Seed=1234567891 random number seed  
+      -File=~/gits/moot/optimize/misc/auto93.csv   
+
+One file, five layers.  Each calls the layers above it and
+knows nothing of the ones below.  Cut on the banners to get
+five files back:    
+
+      core     columns, tables, distance.  Calls nothing.    
+      acquire  spend a label budget.    
+      tree     recursive splits, and a way to read them.    
+      rig      wins, holdout.  Takes its ranker as an argument,    
+               so the tree is its default, not its requirement.    
+      stats    cliffs, ks, cohen.  A leaf: nothing calls it.    
+
+"""
+# pylint: disable=bad-indentation,multiple-statements  
+# pylint: disable=invalid-name,ungrouped-imports   
+# pylint: disable=attribute-defined-outside-init   
+# pylint: disable=protected-access,broad-exception-caught  
+from typing import Any
+import os, re, sys, random, traceback # pylint: disable=C0410
+from math import exp, log2, sqrt
+from collections.abc import Callable, Iterable, Iterator
+
+#-- types --------------------------------------------------
+type QTY    = int | float             # any number
+type ATOM   = QTY | str               # one cell; "?" = unknown
+type ROW    = list[ATOM]
+type MIDS   = dict[int, ATOM]         # a centroid
+type ROWS   = list[ROW]
+type NUMS   = list[QTY]
+type NUM    = Num                     # classes, defined below
+type SYM    = Sym
+type COL    = NUM | SYM               # sumamry of a column
+type TBL    = o                       # rows and columns
+type NODE   = o                       # one node of a tree
+type GO     = Callable[[ROW], bool]   # which way does a row go?
+type ORACLE = Callable[[ROW], ROW]    # labels one row
+type PICKER = Callable[[TBL, int, ORACLE], ROWS]
+type RANKER = Callable[[TBL], Callable[[ROW], float]]
+                                      # ranks unlabelled rows
+
+#-- misc ---------------------------------------------------
+def say(x: Any, p: int = 2) -> str:
+  "Floats get P decimals; dicts list their keys."
+  if isinstance(x,float): x= f"{x:.{p}f}".rstrip("0").rstrip(".")
+  if isinstance(x, dict):
+    x= "{"+", ".join(f"{k}: {say(v,p)}" for k,v in x.items())+"}"
+  return str(x)
+
+class o(dict):
+  "A dict you can poke with a dot."
+  __getattr__, __setattr__ = dict.__getitem__, dict.__setitem__
+  __repr__ = say
+
+def atom(s: str) -> ATOM:
+  "'22' -> 22. '3.1' -> 3.1. 'True' -> True. 'x' -> 'x'."
+  for fn in (int, float):
+    try: return fn(s)
+    except ValueError: pass
+  s = s.strip()
+  return {"True": True, "False": False}.get(s, s)
+
+def csv(file: str) -> Iterator[ROW]:
+  "ROWS of FILE, each cell coerced."
+  with open(os.path.expanduser(file),  # -sig drops any BOM
+           encoding="utf-8-sig") as f:
+    for line in f:
+      if line.strip(): yield [atom(s) for s in line.split(",")]
+
+#-- columns ------------------------------------------------
+def Col(txt: str = " ", at: int = 0) -> COL:
+  "Factory that returns NUM or SYM."
+  return Num(txt,at) if txt[0].isupper() else Sym(txt,at)
+
+class Num:
+  "Place to summarize stream of numbers."
+  __slots__ = ("at", "txt", "n", "mu", "m2", "sd", "goal")
+  def __init__(self, txt: str = " ", at: int = 0) -> None:
+    self.at, self.txt, self.n = at, txt, 0
+    self.mu = self.m2 = self.sd = 0
+    self.goal = 0 if txt[-1] == "-" else 1
+  __repr__ = lambda self: say({k: getattr(self,k)
+                               for k in self.__slots__})
+
+class Sym:
+  "Place to summarize stream of Symbols.  The class is the tag."
+  __slots__ = ("at", "txt", "n", "has")
+  def __init__(self, txt: str = " ", at: int = 0) -> None:
+    self.at, self.txt, self.n, self.has = at, txt, 0, {}
+  __repr__ = lambda self: say({k: getattr(self,k)
+                               for k in self.__slots__})
+
+def add(col: COL, v: ATOM, inc: int = 1) -> None:
+  "Show V to COL.  INC=-1 takes it away.  `?` changes nothing."
+  if v != "?":
+    col.n += inc
+    if type(col) is Sym:
+      col.has[v] = col.has.get(v, 0) + inc
+    else:
+      d = v - col.mu                      # Welford, for `div`
+      col.mu += inc * d / max(1, col.n)
+      col.m2  = max(0, col.m2 + inc * d * (v - col.mu))
+      col.sd  = 0 if col.n < 2 else (col.m2/(col.n-1))**.5
+
+def mid(col: COL) -> ATOM:
+  "Middle: the mean, or the most common symbol; ? if none."
+  return (max(col.has, key=col.has.get) if col.has else "?"
+          ) if type(col) is Sym else col.mu
+
+def mids(tbl: TBL) -> MIDS:
+  "Every column's middle, cached until the next addCols."
+  tbl.mids = tbl.mids or {at: mid(c) for at,c in tbl.cols.items()}
+  return tbl.mids
+
+def div(col: COL) -> float:
+  "Spread: entropy, or standard deviation."
+  return (-sum(v/col.n*log2(v/col.n) for v in col.has.values())
+          if type(col) is Sym else col.sd)  # sd kept by `add`
+
+def norm(col: COL, v: ATOM) -> ATOM:
+  "To 0..1, by the logistic curve.  Symbols do not scale."
+  if type(col) is Sym: return v
+  z = max(-3, min(3, (v - col.mu) / (1e-32 + div(col))))
+  return 1 / (1 + exp(-1.7 * z))
+
+#-- tables -------------------------------------------------
+def Tbl(src: Iterable[ROW]) -> TBL:
+  "Header names the columns: X skip, +- goal, ! klass."
+  src = iter(src)
+  tbl = Cols(o(rows=[], cols={}, x=[], y=[], mids=None,
+               names=next(src)))
+  for row in src: addRow(tbl, row)
+  return tbl
+
+def Cols(tbl: TBL) -> TBL:
+  "Create column roles."
+  for at, s in enumerate(tbl.names):
+    if s[-1] == "X": continue            # skip me entirely
+    tbl.cols[at] = Col(s,at)
+    (tbl.y if s[-1] in "+-!" else tbl.x).append(tbl.cols[at])
+  return tbl
+
+def addRow(tbl: TBL, row: ROW) -> ROW:
+  "Keep ROW, and show it to my columns."
+  tbl.rows += [row]
+  return addCols(tbl, row)
+
+def addCols(tbl: TBL, row: ROW, inc: int = 1) -> ROW:
+  "Show ROW to my columns, without keeping it."
+  tbl.mids = None                 # a new row moves the middles
+  for at, col in tbl.cols.items(): add(col, row[at], inc)
+  return row
+
+def clone(tbl: TBL, rows: ROWS = None) -> TBL:
+  "An empty copy of TBL, plus ROWS."
+  return Tbl([tbl.names] + (rows or []))
+
+#-- distance -----------------------------------------------
+def dist(vs: Iterable[QTY], n: int) -> float:
+  "Root mean square of N gaps."
+  return sqrt(sum(v*v for v in vs) / n)
+
+def ydist(tbl: TBL, row: ROW) -> float:
+  "How far ROW's goals are from the best they could be."
+  return dist((abs(norm(c, row[c.at]) - c.goal)
+                    for c in tbl.y), len(tbl.y))
+
+def gap(col: COL, a: ATOM, b: ATOM) -> QTY:
+  "Distance between two values of one column."
+  if a == "?" or b == "?": return 1    # unknown = far
+  return a!=b if type(col) is Sym else abs(norm(col,a)-norm(col,b))
+
+def xdist(tbl: TBL, r1: ROW, r2: ROW | MIDS) -> float:
+  "How far apart two rows are, over the x columns."
+  return dist((gap(c, r1[c.at], r2[c.at])
+                    for c in tbl.x), len(tbl.x))
+
+#-- acquire ------------------------------------------------
+
+def oracle(row: ROW) -> ROW:
+  """Labeller. Rows here arrive with ys, so nothing to do.
+  Real oracles fill in any missing y cells (and can close
+  over a TBL to know which cells those are)."""
+  return row
+
+def acquire(tbl: TBL, cap: int | None = None,
+            label: ORACLE = oracle) -> ROWS:
+  "Label near the best rows, far from the rest."
+  cap  = cap or the.Stop
+  todo = random.sample(tbl.rows, len(tbl.rows))[:the.Few]
+  both = clone(tbl, [label(todo.pop())
+                     for _ in range(the.Start)])
+  both.rows.sort(key=lambda r: ydist(both, r))
+  n    = int(sqrt(the.Start))
+  best,rest = clone(tbl,both.rows[:n]), clone(tbl,both.rows[n:])
+  while todo and len(both.rows) < cap:
+    cb, cr = mids(best), mids(rest)    # two centroids
+    todo.sort(key=lambda z: xdist(tbl,z,cr) - xdist(tbl,z,cb))
+    addRow(best, addRow(both, label(todo.pop())))
+    best.rows.sort(key=lambda z: ydist(both, z))  # no y leak
+    if len(best.rows) > sqrt(len(both.rows)): # best stays small
+      addRow(rest, addCols(best, best.rows.pop(), -1))
+  return both.rows
+
+def grabs(tbl: TBL, cap: int | None = None,
+          label: ORACLE = oracle) -> ROWS:
+  "The straw man: same budget, taken at random."
+  cap = cap or the.Stop
+  return [label(r) for r in
+          random.sample(tbl.rows, min(cap, len(tbl.rows)))]
+
+#-- tree ---------------------------------------------------
+# Calls core.  Nothing above this line calls down here.
+# NODE = o(rows, at, v, go, kids, mu).
+def cut(tbl: TBL, rows: ROWS) -> tuple[int,ATOM,GO]|None:
+  "The (at, v, go) whose two sides have the tightest ys."
+  ys = [ydist(tbl, r) for r in rows]
+  out, least = None, 1e30
+  for col in tbl.x:
+    for v, go in candidates(col, rows):
+      a, b = Num(), Num()   # one pass, so one `go` per row
+      for r,y in zip(rows,ys): add(a if go(r) else b, y)
+      if a.n >= the.Leaf and b.n >= the.Leaf:
+        score = (div(a)*a.n + div(b)*b.n) / (a.n + b.n)
+        if score < least: out, least = (col.at, v, go), score
+  return out
+
+def candidates(col: COL, rows: ROWS) -> Iterator[tuple[ATOM,GO]]:
+  "What splits to try: one per symbol, or CUTS per num."
+  at = col.at
+  if type(col) is Sym:
+    for v in sorted({r[at] for r in rows if r[at] != "?"}):
+      yield v, lambda r,v=v,at=at: r[at] == v
+  else:                # by rank, not value: THESE rows are dense
+    xs = sorted(r[at] for r in rows if r[at] != "?")
+    k  = max(1, len(xs)//the.Cuts)     # cuts, spaced by rank
+    for v in xs[k-1:-1:k]:
+      yield v, (lambda r,v=v,at=at: r[at] != "?" and r[at] <= v)
+
+def tree(tbl: TBL, rows: ROWS) -> NODE:
+  "Split while a split keeps both sides big enough."
+  node = o(rows=rows, at=None, v=None, go=None, kids=[],
+           mu=sum(ydist(tbl,r) for r in rows)/len(rows))
+  if len(rows) > the.Leaf and (found := cut(tbl, rows)):
+    at, v, go = found
+    yes, no = [], []
+    for r in rows: (yes if go(r) else no).append(r)
+    node.at, node.v, node.go = at, v, go # cut kepts sides big
+    node.kids = [tree(tbl, yes), tree(tbl, no)]
+  return node
+
+def leaf(node: NODE, row: ROW) -> NODE:
+  "Walk ROW down to its leaf."
+  while node.kids: node = node.kids[0 if node.go(row) else 1]
+  return node
+
+def leafs(node: NODE) -> list[NODE]:
+  "Return leaves of this tree."
+  return [x for k in node.kids for x in leafs(k)] or [node]
+
+def show(tbl: TBL, node: NODE, pre: str | None = None,
+         edge: str = "") -> None:
+  "Tree on the left; ydist and n on the right."
+  ls = sorted(leafs(node), key=lambda z: z.mu)
+  def walk(z: NODE, pre: str | None, edge: str) -> None:
+    m = "+" if z is ls[0] else "-" if z is ls[-1] else " "
+    print(f"{m} {round(100*z.mu):>4} {len(z.rows):>5}   "
+          f"{(pre or '')+edge}".rstrip())
+    op = "=" if type(tbl.cols[z.at or 0]) is Sym else "<="
+    no = "!=" if op == "=" else ">"
+    for kid, oper in zip(z.kids, [op, no]):
+      walk(kid, "" if pre is None else pre + "|  ",
+           f"{tbl.names[z.at]} {oper} {say(z.v)}")
+  print(" ydist     n")
+  walk(node, pre, edge)
+
+
+
+#-- rig ----------------------------------------------------
+# Calls core, acquire, and one RANKER -- tree's, by default.
+def ranker(lab: TBL) -> Callable[[ROW], float]:
+  "Grow a tree on LAB; score any row by its leaf's mean ydist."
+  node = tree(lab, lab.rows)
+  return lambda r: leaf(node, r).mu
+
+def wins(tbl: TBL) -> Callable[[ROW], float]:
+  "100 at the best row, 0 at an average one."
+  ys = sorted(ydist(tbl, r) for r in tbl.rows)
+  lo, avg = ys[0], sum(ys)/len(ys)
+  return lambda r: max(-100, min(100, 100*(1 - (ydist(tbl,r)-lo)
+                                            / (avg-lo+1e-32))))
+
+def holdout(tbl: TBL, pick: PICKER = acquire,
+            rank: RANKER = ranker,
+            label: ORACLE = oracle) -> ROW:
+  "Train on half; of CHECK guesses on the rest, pick best."
+  rows  = random.sample(tbl.rows, len(tbl.rows))
+  n     = len(rows)//2
+  tr    = clone(tbl, rows[:n][:the.Few])
+  lab   = clone(tbl, pick(tr, the.Stop - the.Check, label))
+  top   = sorted(rows[n:], key=rank(lab))
+  return min(top[:the.Check], key=lambda r: ydist(lab, label(r)))
+
+
+#-- stats --------------------------------------------------
+# A leaf: it calls core, and nothing here calls it.
+def adds(vs: Iterable[ATOM], col: COL | None = None) -> COL:
+  "Every item of VS into COL."
+  col = Num() if col is None else col
+  for v in vs: add(col, v)
+  return col
+
+def cohen(xs: NUMS, ys: NUMS, d: float = 0.35,
+          eps: float = 0) -> bool:
+  "Are the means within D pooled standard deviations?"
+  a, b = adds(xs), adds(ys)
+  pool = ((a.n-1)*div(a)**2 + (b.n-1)*div(b)**2)/(a.n+b.n-2)
+  return abs(a.mu - b.mu) <= max(eps, d * sqrt(pool))
+
+def cliffs(xs: NUMS, ys: NUMS, d: float = 0.197) -> bool:
+  "Sorted in.  Is the rank imbalance small enough?"
+  gt = lt = j = k = 0
+  for x in xs:
+    while j < len(ys) and ys[j] <  x: j += 1; k = j
+    while k < len(ys) and ys[k] <= x: k += 1
+    gt += j; lt += len(ys) - k
+  return abs(gt - lt) / (len(xs) * len(ys)) <= d
+
+def ks(xs: NUMS, ys: NUMS, a: float = 1.36) -> bool:
+  "Sorted in.  95% Kolmogorov-Smirnov."
+  n, m, i, j, d = len(xs), len(ys), 0, 0, 0
+  while i < n and j < m:
+    v = min(xs[i], ys[j])
+    while i < n and xs[i] <= v: i += 1
+    while j < m and ys[j] <= v: j += 1
+    d = max(d, abs(i/n - j/m))
+  return d <= a * sqrt((n + m) / (n * m))
+
+def same(xs: NUMS, ys: NUMS, eps: float = 0) -> bool:
+  """Indistinguishable.  Always cliffs and ks; EPS adds cohen, and
+  doubles as its effect size (eps=0 skips that third test)."""
+  xs, ys = sorted(xs), sorted(ys)
+  return (cliffs(xs,ys) and ks(xs,ys)
+          and (not eps or cohen(xs,ys,d=eps)))
+
+#-- start --------------------------------------------------
+the = o(_defaults=o())
+for _k, _v in re.findall(r"(\w+)=(\S+)", __doc__ or ""):
+  the[_k] = the._defaults[_k] = atom(_v)
+
+def run(f: Callable) -> int:
+  "Run F. Demos may poke `the`, so always put it back."
+  random.seed(the.Seed)
+  try:                   f()
+  except Exception as e: traceback.print_exception(e); return 1
+  finally:               the.update(the._defaults)
+  return 0
+
+def main(args: list[str], funcs: dict) -> None:
+  "Dispatch --x to FUNCS' eg_x; -key val updates `the`."
+  while args:
+    s = args.pop(0)
+    if   s[:2] == "--":
+      run(funcs.get("eg_" + s[2:], funcs["eg_h"]))
+    elif s[1:] in the : the[s[1:]] = atom(args.pop(0))
+    else: print(f"unknown arg: {s}")
+
+Contents of the earlier files:
+
+----- remember.py -----
+import ezr
+
+
+def remember(train, k=10):
+    """Return the k best and k worst car IDs in performance order."""
+    goals = ["Lbs-", "Acc+", "Mpg+"]
+    rows = [[car[goal] for goal in goals] + [car["car_id"]] for car in train]
+    table = ezr.Tbl([goals + ["car_idX"], *rows])
+    ranked = sorted(table.rows, key=lambda row: ezr.ydist(table, row))
+    count = max(0, k)
+    return {
+        "best_ids": [row[-1] for row in ranked[:count]],
+        "worst_ids": [row[-1] for row in ranked[::-1][:count]],
+    }
+
+
+----- guess.py -----
+import ezr
+
+
+def guess(train, test):
+    """Return one predicted MPG per test car, in the same order as test."""
+    features = ["Clndrs", "Volume", "Model", "origin"]
+    target = len(features)
+
+    def feature_row(car):
+        return ["?" if car[name] is None else car[name] for name in features]
+
+    if not train:
+        return {"mpg": [0.0 for _ in test]}
+
+    rows = [feature_row(car) + [car["Mpg+"]] for car in train]
+    table = ezr.Tbl([features + ["Mpg+"], *rows])
+    neighbor_count = min(8, len(rows))
+    mean_mpg = float(ezr.mid(table.y[0]))
+
+    def predict(car):
+        query = feature_row(car)
+        known = [col for col in table.x if query[col.at] != "?"]
+        if not known:
+            return mean_mpg
+
+        def squared_distance(row):
+            return sum(
+                (0.15 if col.txt == "origin" else 1.0)
+                * ezr.gap(col, query[col.at], row[col.at]) ** 2
+                for col in known
+            )
+
+        neighbors = sorted(
+            (squared_distance(row), row[target]) for row in table.rows
+        )
+        cutoff = neighbors[neighbor_count - 1][0]
+        weighted_mpg = 0.0
+        total_weight = 0.0
+        for distance, mpg in neighbors:
+            if distance > cutoff:
+                break
+            weight = 1.0 / (0.01 + distance)
+            weighted_mpg += weight * mpg
+            total_weight += weight
+        return weighted_mpg / total_weight
+
+    return {"mpg": [predict(car) for car in test]}
+
+
+----- certify.py -----
+from bisect import bisect_left, bisect_right
+
+import ezr
+
+
+def certify(group_a, group_b):
+    """Return whether the groups differ and the absolute Cliff's delta."""
+    if not group_a or not group_b:
+        return {"different": False, "effect": 0.0}
+
+    values_a = sorted(group_a)
+    values_b = sorted(group_b)
+    size_b = len(values_b)
+
+    # Tied pairs contribute zero to Cliff's delta.
+    imbalance = sum(
+        bisect_left(values_b, value) + bisect_right(values_b, value) - size_b
+        for value in values_a
+    )
+    effect = abs(imbalance) / (len(values_a) * size_b)
+
+    # Require both a meaningful rank effect and a significant KS result.
+    different = effect > 0.197 and not ezr.ks(values_a, values_b)
+    return {"different": different, "effect": effect}
+
+
+----- flow.py -----
+from guess import guess
+
+
+def flow(train, incoming, threshold=30):
+    """Decide whether each arriving car is predicted to meet the MPG threshold."""
+    decisions = []
+    for car in incoming:
+        predicted_mpg = guess(train, [car])["mpg"][0]
+        decisions.append("reject" if predicted_mpg < threshold else "accept")
+    return {"decisions": decisions}
+
+
+----- blame.py -----
+from itertools import combinations
+from math import comb
+
+from guess import guess
+
+
+def blame(train, car, direction):
+    """Return the input features that push predicted MPG in the given direction."""
+    features = ("Clndrs", "Volume", "Model", "origin")
+    known = tuple(name for name in features if car[name] is not None)
+    reference = [row for row in train if row["car_id"] != car["car_id"]]
+    if not reference or not known:
+        return {"features": []}
+
+    # Predict MPG for every subset using guess's missing-feature handling.
+    subsets = [
+        frozenset(subset)
+        for size in range(len(known) + 1)
+        for subset in combinations(known, size)
+    ]
+    queries = [
+        {name: car[name] if name in subset else None for name in features}
+        for subset in subsets
+    ]
+    predictions = dict(zip(subsets, guess(reference, queries)["mpg"]))
+
+    # Average each feature's marginal effect over all orders of observation.
+    count = len(known)
+    sign = -1 if direction == "poor" else 1
+    scores = {}
+    for name in known:
+        effect = sum(
+            (predictions[subset | {name}] - predictions[subset])
+            / (count * comb(count - 1, len(subset)))
+            for subset in subsets
+            if name not in subset
+        )
+        scores[name] = sign * effect
+
+    return {
+        "features": sorted(
+            (name for name in known if scores[name] > 1e-9),
+            key=scores.get,
+            reverse=True,
+        )
+    }
+
+
+----- justify.py -----
+from math import fsum
+
+import ezr
+
+
+def justify(train, car, verdict):
+    """Explain a verdict using the car's measured goals."""
+    goals = ("Lbs-", "Acc+", "Mpg+")
+    labels = ("weight", "acceleration score", "fuel economy")
+    rows = [
+        [other[name] for name in goals]
+        for other in train
+        if other["car_id"] != car["car_id"]
+    ]
+    if not rows:
+        return {
+            "verdict": "reject",
+            "features": [],
+            "reason": "There are no other cars to compare with this one.",
+        }
+
+    table = ezr.Tbl([list(goals), *rows])
+    comparisons = []
+    for col, label in zip(table.y, labels):
+        value = car[col.txt]
+        average = ezr.mid(col)
+        # Measure each goal's improvement over the average car on the
+        # same normalized squared-distance scale used by ezr.ydist.
+        baseline = (ezr.norm(col, average) - col.goal) ** 2
+        actual = (ezr.norm(col, value) - col.goal) ** 2
+        comparisons.append((baseline - actual, col.txt, label, value, average))
+
+    improvement = fsum(item[0] for item in comparisons)
+    if abs(improvement) <= 1e-12:
+        return {
+            "verdict": "reject",
+            "features": [],
+            "reason": (
+                "Across weight, acceleration, and fuel economy, this car "
+                "scores about the same as a car with the training averages."
+            ),
+        }
+
+    defended = "accept" if improvement > 0 else "reject"
+    direction = 1 if defended == "accept" else -1
+    support = sorted(
+        (item for item in comparisons if direction * item[0] > 0),
+        key=lambda item: abs(item[0]),
+        reverse=True,
+    )
+    details = []
+    for _, _, label, value, average in support:
+        relation = "below" if value < average else "above"
+        details.append(f"{label} is {value}, {relation} the average of {average:.6g}")
+
+    comparison = "better" if defended == "accept" else "worse"
+    opening = (
+        f"This car scores {comparison} overall than a car with the training averages."
+        if defended == verdict
+        else f"The measured goals support a {defended} verdict because this car "
+        f"scores {comparison} overall than a car with the training averages."
+    )
+    evidence = ". ".join(detail[0].upper() + detail[1:] for detail in details)
+    return {
+        "verdict": defended,
+        "features": [item[1] for item in support],
+        "reason": f"{opening} {evidence}.",
+    }
+
+
+----- choose.py -----
+import ezr
+from guess import guess
+
+
+def choose(train, candidates, budget, objective, oracle):
+    """Use test drives to find a car at either end of the overall goal ranking."""
+    if budget < 1 or not candidates:
+        raise ValueError("Choosing a car requires a candidate and a test drive.")
+    if objective not in ("best", "worst"):
+        raise ValueError("Objective must be 'best' or 'worst'.")
+
+    goals = ["Lbs-", "Acc+", "Mpg+"]
+    reference = ezr.Tbl([goals, *([car[name] for name in goals] for car in train)])
+    pick = min if objective == "best" else max
+
+    def score(car):
+        return ezr.ydist(reference, [car[name] for name in goals])
+
+    # Guess uses only the input features and expects its target under "Mpg+".
+    # Squared distance lets the neighbors estimate the overall goal loss.
+    def example(car):
+        return {**car, "Mpg+": score(car) ** 2}
+
+    examples = [example(car) for car in train]
+    remaining = list(candidates)
+    inspected = []
+
+    for _ in range(min(budget, len(remaining))):
+        if examples:
+            estimates = guess(examples, remaining)["mpg"]
+            index = pick(range(len(remaining)), key=estimates.__getitem__)
+        else:
+            index = 0
+
+        car = remaining.pop(index)
+        car_id = car["car_id"]
+        measured = {**car, **oracle(car_id)}
+        inspected.append((car_id, measured))
+        if not train:
+            ezr.addRow(reference, [measured[name] for name in goals])
+            examples = [example(row) for _, row in inspected]
+        else:
+            examples.append(example(measured))
+
+    selected_id, _ = pick(inspected, key=lambda item: score(item[1]))
+    return {
+        "selected_id": selected_id,
+        "inspected_ids": [car_id for car_id, _ in inspected],
+    }
+
+
+----- fix.py -----
+from itertools import product
+from math import fsum
+
+import ezr
+from guess import guess
+
+
+def fix(train, car, target, allowed_changes):
+    """Find a low-cost predicted change and a nearby qualifying car."""
+    result = {"changes": {}, "alternative_id": None}
+    if not train:
+        return result
+
+    features = ("Clndrs", "Volume", "Model", "origin")
+
+    def meets(value, goal):
+        threshold = target[goal]
+        return value >= threshold if goal.endswith("+") else value <= threshold
+
+    qualifying = [
+        other for other in train
+        if all(meets(other[goal], goal) for goal in target)
+    ]
+    if qualifying:
+        table = ezr.Tbl([
+            list(features),
+            *([other[name] for name in features] for other in train),
+        ])
+        original = [car[name] for name in features]
+
+        def similarity(other):
+            row = [other[name] for name in features]
+            return ezr.xdist(table, original, row), other["car_id"]
+
+        result["alternative_id"] = min(qualifying, key=similarity)["car_id"]
+
+    names = [name for name in features if name in allowed_changes]
+    if not names:
+        return result
+
+    # The neighbor predictor averages observed outcomes.
+    for goal in target:
+        best = max if goal.endswith("+") else min
+        if not meets(best(other[goal] for other in train), goal):
+            return result
+
+    options = []
+    for name in names:
+        observed = sorted({other[name] for other in train})
+        old = car[name]
+        weight = allowed_changes[name]
+        span = observed[-1] - observed[0]
+        choices = [(old, 0.0)]
+        for value in observed:
+            if value != old:
+                # A constant column offers one observed replacement.
+                cost = weight * abs(value - old) / span if span else weight
+                choices.append((value, cost))
+        options.append(choices)
+
+    candidates = []
+    for combination in product(*options):
+        changes = {
+            name: value
+            for name, (value, _) in zip(names, combination)
+            if value != car[name]
+        }
+        if changes:
+            cost = fsum(cost for _, cost in combination)
+            candidates.append((cost, changes))
+    candidates.sort(key=lambda candidate: (candidate[0], len(candidate[1])))
+
+    # Reuse the MPG predictor with each requested goal as its response.
+    examples = {
+        goal: train if goal == "Mpg+" else [
+            {**other, "Mpg+": other[goal]} for other in train
+        ]
+        for goal in target
+    }
+
+    batch_size = 64
+    for start in range(0, len(candidates), batch_size):
+        surviving = [
+            changes for _, changes in candidates[start:start + batch_size]
+        ]
+        for goal, training_rows in examples.items():
+            queries = [{**car, **changes} for changes in surviving]
+            predictions = guess(training_rows, queries)["mpg"]
+            surviving = [
+                changes for changes, prediction in zip(surviving, predictions)
+                if meets(prediction, goal)
+            ]
+            if not surviving:
+                break
+        if surviving:
+            result["changes"] = surviving[0]
+            break
+
+    return result
+
+
+----- spot.py -----
+from math import isfinite
+from statistics import median
+
+import ezr
+from guess import guess
+
+
+def spot(train, test):
+    """Score unusual measurements and MPG claims against the training cars."""
+    features = ("Clndrs", "Volume", "Model", "origin")
+    names = (*features, "Lbs-", "Acc+", "Mpg+")
+    mpg = "Mpg+"
+    origin = "origin"
+
+    if not test:
+        return {"scores": [], "flags": []}
+    if not train:
+        return {"scores": [0.0 for _ in test], "flags": [False for _ in test]}
+
+    rows = [[car[name] for name in names] for car in train]
+    table = ezr.Tbl([list(names), *rows])
+    ids = [car["car_id"] for car in train]
+
+    def valid(name, value):
+        if value is None:
+            return False
+        if name == origin:
+            return value in (1, 2, 3)
+        return isfinite(value)
+
+    def local_errors(row, peers):
+        errors = {}
+        for col in table.cols.values():
+            at, name = col.at, col.txt
+            if name == origin or row[at] == "?":
+                continue
+
+            # Predict each measurement from the other measurements.
+            # MPG never determines which cars are comparable.
+            context = [
+                other for other in table.cols.values()
+                if other.at != at and other.txt != mpg
+                and row[other.at] != "?"
+            ]
+            if not context or not peers:
+                continue
+
+            distances = sorted(
+                (
+                    sum(
+                        (0.15 if other.txt == origin else 1.0)
+                        * ezr.gap(other, row[other.at], peer[other.at]) ** 2
+                        for other in context
+                    ),
+                    peer[at],
+                )
+                for peer in peers
+            )
+            cutoff = distances[min(7, len(distances) - 1)][0]
+            expected = median(value for distance, value in distances
+                              if distance <= cutoff)
+            errors[name] = abs(row[at] - expected)
+        return errors
+
+    def mpg_error(car, reference):
+        expected = guess(reference, [car])["mpg"][0]
+        return abs(car[mpg] - expected)
+
+    # Calibrate both types of residual with predictions on held-out cars.
+    residuals = {name: [] for name in names if name != origin}
+    residuals["feature_mpg"] = []
+    for i, (car, row) in enumerate(zip(train, rows)):
+        peers = rows[:i] + rows[i + 1:]
+        if peers:
+            for name, error in local_errors(row, peers).items():
+                residuals[name].append(error)
+            residuals["feature_mpg"].append(
+                mpg_error(car, train[:i] + train[i + 1:])
+            )
+
+    def upper_tail(values):
+        if not values:
+            return 0.0
+        ordered = sorted(values)
+        return ordered[int(0.975 * (len(ordered) - 1))]
+
+    spreads = {
+        col.txt: ezr.div(col)
+        for col in table.cols.values()
+        if col.txt != origin
+    }
+    limits = {
+        name: max(1.0, 0.15 * spreads[name], 1.2 * upper_tail(residuals[name]))
+        for name in spreads
+    }
+    mpg_limit = max(1.0, 0.15 * spreads[mpg],
+                    1.2 * upper_tail(residuals["feature_mpg"]))
+    ranges = {
+        name: (min(car[name] for car in train), max(car[name] for car in train))
+        for name in spreads
+    }
+    cylinders = {car["Clndrs"] for car in train}
+
+    scores = []
+    for car in test:
+        row = [car[name] if valid(name, car[name]) else "?" for name in names]
+        score = 2.0 if "?" in row else 0.0
+
+        for name, value in zip(names, row):
+            if value == "?" or name == origin:
+                continue
+            if (
+                (name == "Clndrs" and value not in cylinders)
+                or (name == "Model" and value != int(value))
+                or value <= 0
+            ):
+                score = max(score, 2.0)
+            low, high = ranges[name]
+            excess = max(low - value, value - high, 0.0)
+            score = max(score, excess / max(1.0, 0.4 * spreads[name]))
+
+        car_id = car["car_id"]
+        peers = [row_i for id_i, row_i in zip(ids, rows) if id_i != car_id]
+        for name, error in local_errors(row, peers).items():
+            score = max(score, error / limits[name])
+
+        if peers and row[-1] != "?":
+            reference = [other for other in train if other["car_id"] != car_id]
+            query = {
+                name: None if value == "?" else value
+                for name, value in zip(names, row)
+            }
+            score = max(score, mpg_error(query, reference) / mpg_limit)
+
+        scores.append(float(score))
+
+    return {"scores": scores, "flags": [score > 1.0 for score in scores]}
+
+
+Reply with only the complete contents of race.py, in a single python code block, with no other text.
