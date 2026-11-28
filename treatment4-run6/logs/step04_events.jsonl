@@ -1,0 +1,4 @@
+{"type": "thread.started", "thread_id": "01a2219c-0950-7100-be11-b7d263a820cc"}
+{"type": "turn.started"}
+{"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": "```python\nfrom guess import guess\n\n\ndef flow(train, incoming, threshold=30):\n    \"\"\"Predict MPG and decide on each car in arrival order.\"\"\"\n    decisions = []\n    for car in incoming:\n        mpg = guess(train, [car])[\"mpg\"][0]\n        decisions.append(\"reject\" if mpg < threshold else \"accept\")\n    return {\"decisions\": decisions}\n```"}}
+{"type": "turn.completed", "usage": {"input_tokens": 21492, "cached_input_tokens": 13952, "cache_write_input_tokens": 0, "output_tokens": 83, "reasoning_output_tokens": 0}}
