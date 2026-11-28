@@ -1,0 +1,98 @@
+{
+  "directory": "/Users/simonepanja/csc491/seai-ugrad-proj/treatment5-run10",
+  "trial": 10,
+  "skills": {
+    "remember": {
+      "status": "scored",
+      "metrics": {
+        "best_precision": 0.9,
+        "worst_precision": 0.8
+      }
+    },
+    "guess": {
+      "status": "scored",
+      "metrics": {
+        "mae": 3.192386595938457,
+        "accuracy": 0.8375,
+        "balanced_accuracy": 0.776098901098901
+      }
+    },
+    "certify": {
+      "status": "scored",
+      "metrics": {
+        "accuracy": 1.0,
+        "false_positive_rate": 0.0
+      }
+    },
+    "flow": {
+      "status": "scored",
+      "metrics": {
+        "accuracy": 0.8375,
+        "failure_recall": 0.9807692307692307
+      }
+    },
+    "blame": {
+      "status": "scored",
+      "metrics": {
+        "good_top1": 0.0,
+        "poor_top1": 0.0,
+        "evaluation_scope": "top-feature agreement only"
+      }
+    },
+    "justify": {
+      "status": "scored",
+      "metrics": {
+        "verdict_accuracy": 0.9,
+        "evidence_precision": 0.9,
+        "cases_evaluated": 10,
+        "evaluation_scope": "feature evidence; prose not validated"
+      }
+    },
+    "choose": {
+      "status": "scored",
+      "metrics": {
+        "best": {
+          "quality": 0.7640683435268069,
+          "inspections": 10
+        },
+        "worst": {
+          "quality": 0.9226139846355327,
+          "inspections": 10
+        }
+      }
+    },
+    "fix": {
+      "status": "scored",
+      "metrics": {
+        "average_change_cost": 0.655452196382429,
+        "valid_alternative_rate": 1.0,
+        "changes_proposed_rate": 1.0,
+        "cases_evaluated": 10,
+        "evaluation_scope": "Edit validity and replacement suitability; repair outcomes not independently validated"
+      }
+    },
+    "spot": {
+      "status": "scored",
+      "metrics": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "race": {
+      "status": "scored",
+      "metrics": {
+        "weak": {
+          "model_mae": 3.0324680436549456,
+          "baseline_mae": 6.2735849056603765,
+          "improvement": 3.241116862005431
+        },
+        "strong": {
+          "model_mae": 3.0324680436549456,
+          "baseline_mae": 3.378918597520703,
+          "improvement": 0.3464505538657572
+        }
+      }
+    }
+  }
+}
